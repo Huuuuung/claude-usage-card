@@ -27,8 +27,8 @@ const SAMPLE = {
     '2026-10-22': { m: 2, i: 0, o: 1_000, cw: 0, cr: 0, h: hours(9, 2), md: { 'claude-opus-5-5': [0, 1_000, 0, 0] }, s: [2] },
   },
   sessions: [
-    ['Game trailer planning', 'Playground'],
-    ['Resume and internship', 'Internship'],
+    ['Weather app refactor', 'weather-app'],
+    ['Blog post draft', 'blog'],
     ['', 'No folder'],
   ],
 }
@@ -67,7 +67,7 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
       await ui.press({ key: 'day-2026-10-20' })
       expect((await ui.find({ type: 'Text', text: /Tuesday, Oct 20, 2026/ }))?.text).toContain('Oct 20')
       expect((await ui.find({ type: 'Text', text: / · \$10\.50 · / }))?.text).toContain('10 messages')
-      expect((await ui.find({ type: 'Text', text: /Game trailer planning/ }))?.text).toContain('Game trailer planning')
+      expect((await ui.find({ type: 'Text', text: /Weather app refactor/ }))?.text).toContain('Weather app refactor')
       expect((await ui.find({ type: 'Text', text: /^76%$/ }))?.text).toBe('76%')
       if (surface === 'desktop') {
         // A press on an hour's bar opens it under the chart, in columns; another press closes it.
@@ -102,13 +102,13 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
     expect((await ui.find({ type: 'Text', text: /^95\.5%$/ }))?.text).toBe('95.5%')
 
     await ui.press({ key: 'group-conversation' })
-    expect((await ui.find({ type: 'Text', text: /Game trailer planning/ }))?.text).toContain('Game trailer planning')
+    expect((await ui.find({ type: 'Text', text: /Weather app refactor/ }))?.text).toContain('Weather app refactor')
     expect((await ui.find({ type: 'Text', text: /^\$8\.00$/ }))?.text).toBe('$8.00')
-    // Resume: $2.50 on one day and $0.50 on the next, 3 of the range's $11.00.
+    // Blog post: $2.50 on one day and $0.50 on the next, 3 of the range's $11.00.
     expect((await ui.find({ type: 'Text', text: /^\$3\.00$/ }))?.text).toBe('$3.00')
     expect((await ui.find({ type: 'Text', text: /^27\.3%$/ }))?.text).toBe('27.3%')
 
-    // By tokens the share follows tokens: Game trailer planning's 400K of 551.1K.
+    // By tokens the share follows tokens: Weather app refactor's 400K of 551.1K.
     await ui.press({ key: 'metric-tokens' })
     expect((await ui.find({ type: 'Text', text: /^Tokens$/ }))?.text).toBe('Tokens')
     expect((await ui.find({ type: 'Text', text: /^72\.6%$/ }))?.text).toBe('72.6%')
