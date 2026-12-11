@@ -378,8 +378,9 @@ function clickableBars(
   if (!Svg) return null
   const left = 44
   const top = 8
-  const tickRow = 16
-  const plot = size.height - top
+  const tickRow = 14
+  // Room under the zero line, so its label is drawn whole.
+  const plot = size.height - top - 6
   const slot = Math.max(3, Math.floor((size.width - left) / Math.max(1, columns.length)))
   const bar = Math.max(2, Math.round(slot * 0.7))
   const totals = columns.map(c => c.layers.reduce((sum, layer) => sum + layer.value, 0))
@@ -420,7 +421,7 @@ function clickableBars(
         // A tick past the middle ends at its bar's right edge, so the last stays inside.
         const isLate = n > columns.length / 2
         const x = left + (isLate ? (n + 1) * slot : n * slot)
-        return `<text x="${x}" y="11" font-size="10" fill="${MUTED}"${isLate ? ' text-anchor="end"' : ''}>${escapeXml(column.tick)}</text>`
+        return `<text x="${x}" y="10" font-size="9" fill="${MUTED}"${isLate ? ' text-anchor="end"' : ''}>${escapeXml(column.tick)}</text>`
       })
       .join(''),
   )
@@ -434,7 +435,10 @@ function clickableBars(
           </Button>
         ))}
       </Box>
-      <Svg source={ticksSvg} alt="Ticks" />
+      {/* In a row, so the picture keeps its own width rather than stretching to the pane's. */}
+      <Box flexDirection="row">
+        <Svg source={ticksSvg} alt="Ticks" />
+      </Box>
     </Box>
   )
 }
@@ -771,7 +775,9 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const heatmapGrid = isCards && Svg ? (
       <Box flexDirection="column" gap={1}>
         <Box flexDirection="column">
-          <Svg source={monthSvg} alt="Months" />
+          <Box flexDirection="row">
+            <Svg source={monthSvg} alt="Months" />
+          </Box>
           <Box flexDirection="row">
             <Box flexDirection="column">
               {WEEKDAY_NAMES.map((name, row) => (
