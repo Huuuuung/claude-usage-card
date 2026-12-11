@@ -14,6 +14,7 @@ import glob
 import json
 import os
 import sys
+import time
 
 CACHE_VERSION = 5
 
@@ -195,6 +196,31 @@ def parse(path):
     return {"r": replies, "p": prompts, "t": titles}
 
 
+def save_cache(cache_path, cache):
+    """Writes the cache through a file of this run's own, then swaps it in. On Windows the swap fails while another
+    process holds the cache open (another session's run reading it, a virus scan): it is tried again for about two
+    seconds, then left for the next run, as the cache only saves work and this run's figures are printed anyway."""
+    try:
+        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
+        tmp = f"{cache_path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cache, f, separators=(",", ":"))
+    except OSError:
+        return
+    for attempt in range(8):
+        try:
+            os.replace(tmp, cache_path)
+            return
+        except PermissionError:
+            time.sleep(0.25 * (attempt + 1) / 2)
+        except OSError:
+            break
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+
+
 def main():
     cache = load_cache()
     files = cache["files"]
@@ -336,11 +362,7 @@ def main():
         named[index] = [title, project_label(titles.get(first, {}).get("d") or found[0].get("d") or "")]
 
     if changed:
-        os.makedirs(os.path.dirname(cache_path), exist_ok=True)
-        tmp = cache_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cache, f, separators=(",", ":"))
-        os.replace(tmp, cache_path)
+        save_cache(cache_path, cache)
 
     out = {
         "generatedAt": int(dt.datetime.now().timestamp() * 1000),
