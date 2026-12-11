@@ -48,13 +48,14 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     await ui.press({ key: 'refresh' })
-    await ui.press({ key: 'range-7d' })
+    // The overview counts all of it: no range there.
+    expect(await ui.find({ key: 'range-7d' })).toBeUndefined()
 
     expect((await ui.find({ type: 'Text', text: /^Sessions$/ }))?.text).toBe('Sessions')
     expect((await ui.find({ type: 'Text', text: /^551\.1K$/ }))?.text).toBe('551.1K')
-    expect((await ui.find({ type: 'Text', text: /^3\/7$/ }))?.text).toBe('3/7')
     expect((await ui.find({ type: 'Text', text: /^\$11\.00$/ }))?.text).toBe('$11.00')
-    expect((await ui.find({ type: 'Text', text: /^\$0\.00$/ }))?.text).toBe('$0.00')
+    // Today, the active days and the favorite model are the open day's, the heatmap's and the trends' to show.
+    expect(await ui.find({ type: 'Text', text: /^(Today|Active days|Favorite model)$/ })).toBeUndefined()
     expect((await ui.find({ type: 'Text', text: /^9 PM$/ }))?.text).toBe('9 PM')
     expect((await ui.find({ type: 'Text', text: /best/ }))?.text).toBe('3d · best 3d')
     expect(await ui.find({ type: 'Text', text: /Harry Potter|Cost is what/ })).toBeUndefined()
@@ -78,7 +79,9 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
     }
 
     await ui.press({ key: 'tab-daily' })
+    await ui.press({ key: 'range-7d' })
     expect((await ui.find({ type: 'Text', text: /Cost \(USD\)/ }))?.text).toContain('$11.00')
+    expect((await ui.find({ type: 'Text', text: /an active day/ }))?.text).toContain('3 of 7 days')
     expect((await ui.find({ type: 'Text', text: /Sonnet 5\.5/ }))?.text).toContain('Sonnet 5.5')
     expect((await ui.find({ type: 'Text', text: /^\$10\.50$/ }))?.text).toBe('$10.50')
     // Opus' $10.50 of the range's $11.00.

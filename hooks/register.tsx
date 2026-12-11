@@ -37,7 +37,8 @@ const isFresh = atom({ plugin: 'usage-card', key: 'isFresh' } as const, false)
 // Windows names it python or py, macOS and Linux python3. Trying python first skips Windows' Microsoft Store
 // python3 stub; where python is missing or Python 2, it fails and python3 runs next.
 const PYTHONS = ['python', 'python3', 'py']
-const TAB_LABELS: Record<UsageTab, string> = { overview: 'Overview', daily: 'Daily' }
+// Overview: all of it at a glance and one day in full. Trends (kept as 'daily'): a range, how it moved, what it went to.
+const TAB_LABELS: Record<UsageTab, string> = { overview: 'Overview', daily: 'Trends' }
 const TOP_CONVERSATIONS = 25
 
 async function aggregate($: EngineInterface): Promise<string> {
@@ -494,14 +495,15 @@ async function drawCard($: EngineInterface, e: RenderInput) {
         ))}
       </Box>
       <Box flexDirection="row" gap={1}>
-        {(['all', '30d', '7d'] as const).map(name => (
+        {shownTab !== 'overview' &&
+          (['all', '30d', '7d'] as const).map(name => (
           <Button
             key={`range-${name}`}
             label={name === 'all' ? 'All' : name}
             variant={shownRange === name ? 'primary' : 'secondary'}
             onPress={() => update($, range, () => name)}
           />
-        ))}
+          ))}
         <Button key="refresh" label="↻" onPress={() => refresh($)} />
       </Box>
     </Box>
@@ -527,7 +529,8 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     )
   }
 
-  const summary = summarize(usage, shownRange)
+  // The overview counts all of it; the range is the trends tab's.
+  const summary = summarize(usage, shownTab === 'overview' ? 'all' : shownRange)
   const tile = (label: string, value: string) => (
     <Box key={`tile-${label}`} flexDirection="column" paddingX={1} paddingY={0} minWidth={16} borderStyle="round" borderDimColor>
       <Text dimColor>
@@ -670,14 +673,11 @@ async function drawCard($: EngineInterface, e: RenderInput) {
       <Box flexDirection="column" gap={1} padding={1}>
         {header}
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
+          {tile('API cost', usd(summary.cost))}
+          {tile('Total tokens', fmt(summary.tokens))}
           {tile('Sessions', fmt(summary.sessions))}
           {tile('Messages', fmt(summary.messages))}
-          {tile('Total tokens', fmt(summary.tokens))}
-          {tile('API cost', usd(summary.cost))}
-          {tile('Today', usd(dayCost(usage.days[usage.today])))}
-          {tile('Active days', `${summary.activeDays}/${summary.keys.length}`)}
           {tile('Peak hour', summary.peakHour === null ? '—' : hourLabel(summary.peakHour))}
-          {tile('Favorite model', summary.favorite ? modelName(summary.favorite) : '—')}
           {tile('Streak', `${summary.current}d · best ${summary.longest}d`)}
         </Box>
         <Box flexDirection="row" flexWrap="wrap" gap={2} alignItems="flex-start">
@@ -689,10 +689,11 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     )
   }
 
-  // The daily tab: one chart, stacked by model or by conversation, of cost or tokens; the table under it follows.
+  // The trends tab: one chart, stacked by model or by conversation, of cost or tokens; the table under it follows.
   const shownMetric = await read($, metric)
   const shownGroup = await read($, groupBy)
   const total = shownMetric === 'cost' ? summary.cost : summary.tokens
+  const perActiveDay = summary.activeDays > 0 ? total / summary.activeDays : 0
   const share = (v: number) => (total > 0 ? `${((v / total) * 100).toFixed(1)}%` : '—')
   const ranked = conversations(usage, summary.keys, shownMetric)
   const models = summary.perModel.map(([model]) => model)
@@ -803,6 +804,9 @@ async function drawCard($: EngineInterface, e: RenderInput) {
         <Text>
           <Text bold>{shownMetric === 'cost' ? 'Cost (USD)' : 'Tokens'}</Text>{' '}
           {shownMetric === 'cost' ? usd(summary.cost) : fmt(summary.tokens)}
+          <Text dimColor>
+            {` · ${shownMetric === 'cost' ? usd(perActiveDay) : fmt(perActiveDay)} an active day · ${summary.activeDays} of ${summary.keys.length} days`}
+          </Text>
         </Text>
         <Box flexDirection="row" gap={1}>
           {toggle<UsageMetric>('metric', [['cost', 'Cost'], ['tokens', 'Tokens']], shownMetric, v => update($, metric, () => v))}
@@ -827,8 +831,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
       <Text dimColor>
         {shownGroup === 'model'
           ? 'Tokens = input + output + cache write. Cache reads re-use earlier context and are shown apart.'
-          : 'A conversation counts its subagents, and the sessions that carry it on after compaction or a resume.'}{' '}
-        Cost is at standard API prices; on a Pro or Max plan you are not billed this.
+          : 'A conversation counts its subagents, and the sessions that carry it on after compaction or a resume.'}
       </Text>
       {footer}
     </Box>
