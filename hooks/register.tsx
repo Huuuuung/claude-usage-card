@@ -27,7 +27,6 @@ const selectedDay = atom({ plugin: 'usage-card', key: 'selectedDay' } as const, 
 // Heatmap squares by level, from no use to the most; the open day in blue. Emoji, as a Button's label is text.
 const DAY_SQUARES = ['⬜', '🟨', '🟧', '🟥', '🟫']
 const DAY_SELECTED = '🟦'
-const WEEKDAY_NAMES = ['', 'Mon', '', 'Wed', '', 'Fri', '']
 const SELECTED = '#3B82F6'
 const isFresh = atom({ plugin: 'usage-card', key: 'isFresh' } as const, false)
 
@@ -560,22 +559,22 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const byCost = summary.cost > 0
     const valueOf = (key: string) => (byCost ? dayCost(usage.days[key]) : dayTokens(usage.days[key]))
     const paneColumns = (e.props as { bodyColumns?: number } | undefined)?.bodyColumns ?? 80
-    const weeks = Math.max(4, Math.min(53, Math.floor((paneColumns - 8) / 2)))
+    // A square Button takes about five of the pane's columns; and no weeks before the first day used.
+    const firstUsed = Object.keys(usage.days).sort()[0] ?? usage.today
+    const weeksUsed = Math.floor((toTime(usage.today) - toTime(firstUsed)) / DAY_MS / 7) + 2
+    const weeks = Math.max(4, Math.min(53, weeksUsed, Math.floor(paneColumns / 5)))
     // Back from today to the Sunday that many weeks ago, whatever the range, so every row is one weekday.
     const shownCount = weeks * 7 - (6 - weekday(usage.today))
     const shownKeys = Array.from({ length: shownCount }, (_, n) => toKey(toTime(usage.today) - (shownCount - 1 - n) * DAY_MS))
     const level = levels(shownKeys.map(valueOf))
     const daySelected = await read($, selectedDay)
     const dayGroup = await read($, groupBy)
-    // A row a weekday, Sunday on top, each day a plain Button whose label is a colored square: a Button's label is
+    // A row a weekday, Sunday on top, no names beside them (a name pushes its row along, as widths here are not kept), each day a plain Button whose label is a colored square: a Button's label is
     // text alone, so the color is the glyph's. The weeks start on a Sunday, so only the last week ends short.
     const heatmapGrid = (
       <Box flexDirection="column">
-        {WEEKDAY_NAMES.map((name, row) => (
+        {[0, 1, 2, 3, 4, 5, 6].map(row => (
           <Box key={`heat-row-${row}`} flexDirection="row">
-            <Box width={4}>
-              <Text dimColor>{name}</Text>
-            </Box>
             {shownKeys
               .filter((_, n) => n % 7 === row)
               .map(key => (
@@ -590,7 +589,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
         ))}
         <Text dimColor>
           {`${shownKeys[0]} – ${shownKeys[shownKeys.length - 1]} · `}
-          {DAY_SQUARES.join(' ')} less → more · click a day to see what it went on
+          {DAY_SQUARES.join(' ')} less → more · rows Sun → Sat · click a day to see what it went on
         </Text>
       </Box>
     )
