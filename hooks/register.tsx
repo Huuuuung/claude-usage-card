@@ -10,10 +10,18 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const ACCENT = '#D97757'
 const EMPTY_CELL = 'rgba(128,128,128,0.18)'
 const MUTED = '#8a8a8a'
-const MODEL_COLORS: Record<string, string> = { Opus: ACCENT, Sonnet: '#6A9BCC', Haiku: '#8DA05A' }
+// Series colors: a categorical palette validated for color-blind and normal vision (adjacent pairs well apart),
+// in a fixed order. Each model family keeps one of them; Opus the orange nearest the accent.
+const MODEL_COLORS: Record<string, string> = {
+  Opus: '#f47230',
+  Sonnet: '#257de0',
+  Haiku: '#00b894',
+  Fable: '#6a4ce2',
+  Mythos: '#ee7fac',
+}
 // The costliest conversations get a color each, in this order; the rest share OTHER.
-const CONVERSATION_COLORS = ['#D97757', '#6A9BCC', '#8DA05A', '#C9A94A', '#9B7BC8', '#4FA3A5', '#D46A8C', '#C48A5A']
-const OTHER = '#9A9A9A'
+const CONVERSATION_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+const OTHER = '#a3a3a3'
 
 const data = atom({ plugin: 'usage-card', key: 'data' } as const, null as UsageData | null)
 const status = atom({ plugin: 'usage-card', key: 'status' } as const, { isLoading: false } as UsageStatus)
@@ -197,7 +205,7 @@ function modelName(model: string): string {
   return `${match[1][0].toUpperCase()}${match[1].slice(1)} ${match[2]}.${match[3]}`
 }
 
-const modelColor = (model: string) => MODEL_COLORS[modelName(model).split(' ')[0]] ?? '#B0A090'
+const modelColor = (model: string) => MODEL_COLORS[modelName(model).split(' ')[0]] ?? '#f2a600'
 
 function fmt(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`
@@ -408,7 +416,9 @@ function clickableBars(
       if (layer.value <= 0) continue
       const h = (layer.value / max) * plot
       y -= h
-      parts.push(`<rect x="${(slot - bar) / 2}" y="${y.toFixed(1)}" width="${bar}" height="${h.toFixed(1)}" fill="${layer.color}"/>`)
+      // A 1px gap of the surface on top of each segment keeps neighbours apart.
+      const drawn = h > 2 ? h - 1 : h
+      parts.push(`<rect x="${(slot - bar) / 2}" y="${(y + h - drawn).toFixed(1)}" width="${bar}" height="${drawn.toFixed(1)}" fill="${layer.color}"/>`)
     }
       return svg(slot, size.height, parts.join(''))
   }
