@@ -11,6 +11,8 @@ export type DayStat = {
   cr: number
   c?: number
   h: number[]
+  /** US$ per hour of the day. */
+  hc?: number[]
   md: Record<string, number[]>
   s: number[]
   /** Per conversation, by session index: [US$, tokens, messages], subagents' work included. */
@@ -48,6 +50,8 @@ declare module 'claude-code' {
       range: UsageRange
       metric: UsageMetric
       groupBy: UsageGroup
+      /** The day the heatmap opened, "YYYY-MM-DD", or null while none is. */
+      selectedDay: string | null
       /** True while the conversation has no messages: its first prompt opens the pane. */
       isFresh: boolean
     }

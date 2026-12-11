@@ -256,8 +256,8 @@ def main():
         key = local.strftime("%Y-%m-%d")
         day = days.get(key)
         if day is None:
-            day = days[key] = {"m": 0, "i": 0, "o": 0, "cw": 0, "cr": 0, "c": 0.0, "h": [0] * 24, "md": {},
-                               "s": set(), "sc": {}}
+            day = days[key] = {"m": 0, "i": 0, "o": 0, "cw": 0, "cr": 0, "c": 0.0, "h": [0] * 24, "hc": [0.0] * 24,
+                               "md": {}, "s": set(), "sc": {}}
         return day, local.hour
 
     def index_of(session):
@@ -287,6 +287,7 @@ def main():
         day["cw"] += cw
         day["cr"] += cr
         day["c"] += usd
+        day["hc"][hour] += usd
         # Per model: input, output, cache write, cache read, US$.
         per = day["md"].setdefault(model, [0, 0, 0, 0, 0.0])
         for n, v in enumerate((i, o, cw, cr, usd)):
@@ -304,6 +305,7 @@ def main():
     for day in days.values():
         day["s"] = sorted(day["s"])
         day["c"] = round(day["c"], 4)
+        day["hc"] = [round(v, 4) for v in day["hc"]]
         for per in day["md"].values():
             per[4] = round(per[4], 4)
         for per in day["sc"].values():
