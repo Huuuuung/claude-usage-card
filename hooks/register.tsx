@@ -23,6 +23,8 @@ const isFresh = atom({ plugin: 'usage-card', key: 'isFresh' } as const, false)
 // Windows names it python or py, macOS and Linux python3. Trying python first skips Windows' Microsoft Store
 // python3 stub; where python is missing or Python 2, it fails and python3 runs next.
 const PYTHONS = ['python', 'python3', 'py']
+const TAB_LABELS: Record<UsageTab, string> = { overview: 'Overview', models: 'Models', conversations: 'Conversations' }
+const TOP_CONVERSATIONS = 25
 
 async function aggregate($: EngineInterface): Promise<string> {
   const script = `${$.plugin.root}/scripts/aggregate.py`
@@ -69,12 +71,14 @@ function rangeKeys(usage: UsageData, chosen: UsageRange): string[] {
 }
 
 const dayTokens = (day: DayStat | undefined) => (day ? day.i + day.o + day.cw : 0)
+const dayCost = (day: DayStat | undefined) => day?.c ?? 0
 
 type Summary = {
   keys: string[]
   sessions: number
   messages: number
   tokens: number
+  cost: number
   activeDays: number
   peakHour: number | null
   favorite: string | null
@@ -90,6 +94,7 @@ function summarize(usage: UsageData, chosen: UsageRange): Summary {
   const models = new Map<string, number[]>()
   let messages = 0
   let tokens = 0
+  let cost = 0
   let activeDays = 0
   let longest = 0
   let run = 0
@@ -104,10 +109,11 @@ function summarize(usage: UsageData, chosen: UsageRange): Summary {
     longest = Math.max(longest, run)
     messages += day.m
     tokens += dayTokens(day)
+    cost += dayCost(day)
     day.s.forEach(s => sessions.add(s))
     day.h.forEach((n, h) => (hours[h] += n))
     for (const [model, counts] of Object.entries(day.md)) {
-      const held = models.get(model) ?? [0, 0, 0, 0]
+      const held = models.get(model) ?? [0, 0, 0, 0, 0]
       models.set(model, held.map((n, i) => n + (counts[i] ?? 0)))
     }
   }
@@ -126,6 +132,7 @@ function summarize(usage: UsageData, chosen: UsageRange): Summary {
     sessions: sessions.size,
     messages,
     tokens,
+    cost,
     activeDays,
     peakHour: peak > 0 ? hours.indexOf(peak) : null,
     favorite: perModel.length > 0 ? perModel[0][0] : null,
@@ -136,6 +143,26 @@ function summarize(usage: UsageData, chosen: UsageRange): Summary {
 }
 
 const modelTokens = (counts: number[]) => counts[0] + counts[1] + counts[2]
+
+type Conversation = { title: string; project: string; cost: number; tokens: number; messages: number; days: number }
+
+function conversations(usage: UsageData, keys: string[]): Conversation[] {
+  const byIndex = new Map<string, Conversation>()
+  for (const key of keys) {
+    for (const [index, [cost, tokens, messages]] of Object.entries(usage.days[key]?.sc ?? {})) {
+      const [title, project] = usage.sessions?.[Number(index)] ?? ['', '']
+      const held = byIndex.get(index) ?? { title: title || 'Untitled', project, cost: 0, tokens: 0, messages: 0, days: 0 }
+      held.cost += cost
+      held.tokens += tokens
+      held.messages += messages
+      held.days += 1
+      byIndex.set(index, held)
+    }
+  }
+  return [...byIndex.values()].sort((a, b) => b.cost - a.cost || b.tokens - a.tokens)
+}
+
+const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 1)}…` : text)
 
 function modelName(model: string): string {
   const match = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(model)
@@ -152,7 +179,13 @@ function fmt(n: number): string {
   return String(n)
 }
 
-const hourLabel = (h: number) => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}`
+function usd(n: number): string {
+  if (n >= 1e4) return `$${(n / 1e3).toFixed(1)}K`
+  if (n >= 100) return `$${Math.round(n).toLocaleString('en-US')}`
+  return `$${n.toFixed(2)}`
+}
+
+const hourLabel =(h: number) => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}`
 
 function ago(ms: number): string {
   const minutes = Math.round(ms / 60000)
@@ -197,7 +230,7 @@ function heatmapSvg(usage: UsageData, keys: string[]): string {
       parts.push(`<text x="${x}" y="10" font-size="10" fill="${MUTED}">${name}</text>`)
       lastMonth = month
     }
-    const tip = `${key}: ${fmt(tokens)} tokens, ${day?.m ?? 0} messages`
+    const tip = `${key}: ${fmt(tokens)} tokens, ${usd(dayCost(day))}, ${day?.m ?? 0} messages`
     parts.push(
       `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="2" fill="${fill}"` +
         (step > 0 ? ` fill-opacity="${OPACITY[step]}"` : '') +
@@ -238,7 +271,7 @@ function barsSvg(usage: UsageData, keys: string[], models: string[]): string {
       y -= h
       parts.push(
         `<rect x="${(n * slot + (slot - bar) / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bar.toFixed(1)}" height="${h.toFixed(1)}" fill="${modelColor(model)}">` +
-          `<title>${key} ${modelName(model)}: ${fmt(modelTokens(counts))} tokens</title></rect>`,
+          `<title>${key} ${modelName(model)}: ${fmt(modelTokens(counts))} tokens, ${usd(counts[4] ?? 0)}</title></rect>`,
       )
     }
   })
@@ -281,10 +314,10 @@ async function drawCard($: EngineInterface, e: RenderInput) {
   const header = (
     <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
       <Box flexDirection="row" gap={1}>
-        {(['overview', 'models'] as const).map(name => (
+        {(['overview', 'models', 'conversations'] as const).map(name => (
           <Button
             key={`tab-${name}`}
-            label={name === 'overview' ? 'Overview' : 'Models'}
+            label={TAB_LABELS[name]}
             variant={shownTab === name ? 'primary' : 'secondary'}
             onPress={() => update($, tab, () => name)}
           />
@@ -347,6 +380,8 @@ async function drawCard($: EngineInterface, e: RenderInput) {
           {tile('Sessions', fmt(summary.sessions))}
           {tile('Messages', fmt(summary.messages))}
           {tile('Total tokens', fmt(summary.tokens))}
+          {tile('API cost', usd(summary.cost))}
+          {tile('Today', usd(dayCost(usage.days[usage.today])))}
           {tile('Active days', `${summary.activeDays}/${summary.keys.length}`)}
           {tile('Peak hour', summary.peakHour === null ? '—' : hourLabel(summary.peakHour))}
           {tile('Favorite model', summary.favorite ? modelName(summary.favorite) : '—')}
@@ -370,12 +405,76 @@ async function drawCard($: EngineInterface, e: RenderInput) {
             ))}
           </Box>
         )}
+        <Text dimColor>
+          Cost is what these tokens would cost at standard API prices, with cache reads and writes priced
+          as they were used. On a Pro or Max plan you are not billed this.
+        </Text>
         {books >= 1 && (
           <Text>
             You've used ~{books >= 10 ? Math.round(books) : books.toFixed(1)}× more tokens than{' '}
             <Text italic>Harry Potter and the Philosopher's Stone</Text>.
           </Text>
         )}
+        {footer}
+      </Box>
+    )
+  }
+
+  if (shownTab === 'conversations') {
+    const all = conversations(usage, summary.keys)
+    const shown = all.slice(0, TOP_CONVERSATIONS)
+    const columns: [string, string][] = [
+      ['Conversation', '40%'],
+      ['Project', '18%'],
+      ['Cost', '12%'],
+      ['Share', '10%'],
+      ['Tokens', '10%'],
+      ['Days', '10%'],
+    ]
+    return (
+      <Box flexDirection="column" gap={1} padding={1}>
+        {header}
+        <Text bold>Conversations by API cost</Text>
+        {all.length === 0 ? (
+          <Text dimColor>
+            No conversations in this range yet. Press ↻ to read your history again.
+          </Text>
+        ) : (
+          <Box flexDirection="column">
+            <Box flexDirection="row">
+              {columns.map(([name, width]) => (
+                <Box key={`chead-${name}`} width={width}>
+                  <Text dimColor>{name}</Text>
+                </Box>
+              ))}
+            </Box>
+            {shown.map((c, n) => (
+              <Box key={`conv-${n}`} flexDirection="row">
+                {[
+                  clip(c.title, 48),
+                  clip(c.project, 22),
+                  usd(c.cost),
+                  summary.cost > 0 ? `${((c.cost / summary.cost) * 100).toFixed(1)}%` : '—',
+                  fmt(c.tokens),
+                  String(c.days),
+                ].map((value, column) => (
+                  <Box key={`conv-${n}-${column}`} width={columns[column][1]}>
+                    <Text>{value}</Text>
+                  </Box>
+                ))}
+              </Box>
+            ))}
+          </Box>
+        )}
+        {all.length > shown.length && (
+          <Text dimColor>
+            {all.length - shown.length} more conversations, {usd(all.slice(shown.length).reduce((sum, c) => sum + c.cost, 0))} together.
+          </Text>
+        )}
+        <Text dimColor>
+          A conversation's cost includes its subagents. A conversation that was compacted and continued
+          counts as a new one.
+        </Text>
         {footer}
       </Box>
     )
@@ -393,13 +492,13 @@ async function drawCard($: EngineInterface, e: RenderInput) {
       )}
       <Box flexDirection="column">
         <Box flexDirection="row">
-          <Box width="30%">
+          <Box width="23%">
             <Text dimColor>
               Model
             </Text>
           </Box>
-          {['Tokens', 'Share', 'Input', 'Output', 'Cache write', 'Cache read'].map(name => (
-            <Box key={`head-${name}`} width="14%">
+          {['Tokens', 'Share', 'Cost', 'Input', 'Output', 'Cache write', 'Cache read'].map(name => (
+            <Box key={`head-${name}`} width="11%">
               <Text dimColor>
                 {name}
               </Text>
@@ -408,7 +507,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
         </Box>
         {summary.perModel.map(([model, counts]) => (
           <Box key={`model-${model}`} flexDirection="row">
-            <Box width="30%">
+            <Box width="23%">
               <Text>
                 <Text color={modelColor(model)}>■</Text> {modelName(model)}
               </Text>
@@ -416,12 +515,13 @@ async function drawCard($: EngineInterface, e: RenderInput) {
             {[
               fmt(modelTokens(counts)),
               summary.tokens > 0 ? `${((modelTokens(counts) / summary.tokens) * 100).toFixed(1)}%` : '—',
+              usd(counts[4] ?? 0),
               fmt(counts[0]),
               fmt(counts[1]),
               fmt(counts[2]),
               fmt(counts[3]),
             ].map((value, n) => (
-              <Box key={`cell-${model}-${n}`} width="14%">
+              <Box key={`cell-${model}-${n}`} width="11%">
                 <Text>{value}</Text>
               </Box>
             ))}

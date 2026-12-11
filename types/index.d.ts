@@ -1,13 +1,20 @@
-/** One local day: messages, tokens (input, output, cache write, cache read), messages per hour, per-model tokens, session indices. */
+/**
+ * One local day: messages, tokens (input, output, cache write, cache read), what they would cost at API prices
+ * in US$, messages per hour, per model [input, output, cache write, cache read, US$], session indices.
+ * Days aggregated before costs were added have no `c` and four numbers per model.
+ */
 export type DayStat = {
   m: number
   i: number
   o: number
   cw: number
   cr: number
+  c?: number
   h: number[]
   md: Record<string, number[]>
   s: number[]
+  /** Per conversation, by session index: [US$, tokens, messages], subagents' work included. */
+  sc?: Record<string, number[]>
 }
 
 export type UsageData = {
@@ -16,11 +23,13 @@ export type UsageData = {
   today: string
   files: number
   days: Record<string, DayStat>
+  /** By session index: [title, project]. */
+  sessions?: [string, string][]
 }
 
 export type UsageStatus = { isLoading: boolean; error?: string }
 
-export type UsageTab = 'overview' | 'models'
+export type UsageTab = 'overview' | 'models' | 'conversations'
 
 export type UsageRange = 'all' | '30d' | '7d'
 

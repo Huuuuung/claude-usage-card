@@ -21,10 +21,16 @@ const SAMPLE = {
   today: '2026-10-22',
   files: 3,
   days: {
-    '2026-10-20': { m: 10, i: 100, o: 400_000, cw: 100_000, cr: 9_000_000, h: hours(21, 10), md: { 'claude-opus-5-5': [100, 400_000, 100_000, 9_000_000] }, s: [0, 1] },
-    '2026-10-21': { m: 4, i: 0, o: 50_000, cw: 0, cr: 0, h: hours(9, 4), md: { 'claude-sonnet-5-5': [0, 50_000, 0, 0] }, s: [1] },
+    '2026-10-20': { m: 10, i: 100, o: 400_000, cw: 100_000, cr: 9_000_000, c: 10.5, h: hours(21, 10), md: { 'claude-opus-5-5': [100, 400_000, 100_000, 9_000_000, 10.5] }, s: [0, 1], sc: { '0': [8, 400_000, 6], '1': [2.5, 100_100, 4] } },
+    '2026-10-21': { m: 4, i: 0, o: 50_000, cw: 0, cr: 0, c: 0.5, h: hours(9, 4), md: { 'claude-sonnet-5-5': [0, 50_000, 0, 0, 0.5] }, s: [1], sc: { '1': [0.5, 50_000, 4] } },
+    // Aggregated before costs were added: no c, four numbers per model.
     '2026-10-22': { m: 2, i: 0, o: 1_000, cw: 0, cr: 0, h: hours(9, 2), md: { 'claude-opus-5-5': [0, 1_000, 0, 0] }, s: [2] },
   },
+  sessions: [
+    ['Game trailer planning', 'Playground'],
+    ['Resume and internship', 'Internship'],
+    ['', 'No folder'],
+  ],
 }
 
 test('the card reads the aggregate and draws both tabs on every surface', async ($, on) => {
@@ -47,12 +53,22 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
     expect((await ui.find({ type: 'Text', text: /^Sessions$/ }))?.text).toBe('Sessions')
     expect((await ui.find({ type: 'Text', text: /^551\.1K$/ }))?.text).toBe('551.1K')
     expect((await ui.find({ type: 'Text', text: /^3\/7$/ }))?.text).toBe('3/7')
+    expect((await ui.find({ type: 'Text', text: /^\$11\.00$/ }))?.text).toBe('$11.00')
+    expect((await ui.find({ type: 'Text', text: /^\$0\.00$/ }))?.text).toBe('$0.00')
     expect((await ui.find({ type: 'Text', text: /^9 PM$/ }))?.text).toBe('9 PM')
     expect((await ui.find({ type: 'Text', text: /Current streak/ }))?.text).toContain('3d')
     expect((await ui.find({ type: 'Text', text: /Harry Potter/ }))?.text).toContain('5.5×')
 
     await ui.press({ key: 'tab-models' })
     expect((await ui.find({ type: 'Text', text: /Sonnet 5\.5/ }))?.text).toContain('Sonnet 5.5')
+    expect((await ui.find({ type: 'Text', text: /^\$10\.50$/ }))?.text).toBe('$10.50')
+
+    await ui.press({ key: 'tab-conversations' })
+    expect((await ui.find({ type: 'Text', text: /^Game trailer planning$/ }))?.text).toBe('Game trailer planning')
+    expect((await ui.find({ type: 'Text', text: /^\$8\.00$/ }))?.text).toBe('$8.00')
+    // Resume: $2.50 on one day and $0.50 on the next, 3 of the range's $11.00.
+    expect((await ui.find({ type: 'Text', text: /^\$3\.00$/ }))?.text).toBe('$3.00')
+    expect((await ui.find({ type: 'Text', text: /^27\.3%$/ }))?.text).toBe('27.3%')
     await ui.press({ key: 'tab-overview' })
     await ui.unmount()
   }
