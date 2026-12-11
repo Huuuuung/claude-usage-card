@@ -59,16 +59,26 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
     expect((await ui.find({ type: 'Text', text: /Current streak/ }))?.text).toContain('3d')
     expect((await ui.find({ type: 'Text', text: /Harry Potter/ }))?.text).toContain('5.5×')
 
-    await ui.press({ key: 'tab-models' })
+    await ui.press({ key: 'tab-daily' })
+    expect((await ui.find({ type: 'Text', text: /Cost \(USD\)/ }))?.text).toContain('$11.00')
     expect((await ui.find({ type: 'Text', text: /Sonnet 5\.5/ }))?.text).toContain('Sonnet 5.5')
     expect((await ui.find({ type: 'Text', text: /^\$10\.50$/ }))?.text).toBe('$10.50')
+    // Opus' $10.50 of the range's $11.00.
+    expect((await ui.find({ type: 'Text', text: /^95\.5%$/ }))?.text).toBe('95.5%')
 
-    await ui.press({ key: 'tab-conversations' })
-    expect((await ui.find({ type: 'Text', text: /^Game trailer planning$/ }))?.text).toBe('Game trailer planning')
+    await ui.press({ key: 'group-conversation' })
+    expect((await ui.find({ type: 'Text', text: /Game trailer planning/ }))?.text).toContain('Game trailer planning')
     expect((await ui.find({ type: 'Text', text: /^\$8\.00$/ }))?.text).toBe('$8.00')
     // Resume: $2.50 on one day and $0.50 on the next, 3 of the range's $11.00.
     expect((await ui.find({ type: 'Text', text: /^\$3\.00$/ }))?.text).toBe('$3.00')
     expect((await ui.find({ type: 'Text', text: /^27\.3%$/ }))?.text).toBe('27.3%')
+
+    // By tokens the share follows tokens: Game trailer planning's 400K of 551.1K.
+    await ui.press({ key: 'metric-tokens' })
+    expect((await ui.find({ type: 'Text', text: /^Tokens$/ }))?.text).toBe('Tokens')
+    expect((await ui.find({ type: 'Text', text: /^72\.6%$/ }))?.text).toBe('72.6%')
+    await ui.press({ key: 'metric-cost' })
+    await ui.press({ key: 'group-model' })
     await ui.press({ key: 'tab-overview' })
     await ui.unmount()
   }

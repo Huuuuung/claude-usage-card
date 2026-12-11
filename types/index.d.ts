@@ -29,7 +29,13 @@ export type UsageData = {
 
 export type UsageStatus = { isLoading: boolean; error?: string }
 
-export type UsageTab = 'overview' | 'models' | 'conversations'
+export type UsageTab = 'overview' | 'daily'
+
+/** What the daily chart measures. */
+export type UsageMetric = 'cost' | 'tokens'
+
+/** What the daily chart stacks its bars by. */
+export type UsageGroup = 'model' | 'conversation'
 
 export type UsageRange = 'all' | '30d' | '7d'
 
@@ -40,6 +46,8 @@ declare module 'claude-code' {
       status: UsageStatus
       tab: UsageTab
       range: UsageRange
+      metric: UsageMetric
+      groupBy: UsageGroup
       /** True while the conversation has no messages: its first prompt opens the pane. */
       isFresh: boolean
     }

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderInput } from 'claude-code'
 
-import type { DayStat, UsageData, UsageRange, UsageStatus, UsageTab } from '../types'
+import type { DayStat, UsageData, UsageGroup, UsageMetric, UsageRange, UsageStatus, UsageTab } from '../types'
 
 const PANE = 'usage-card'
 const STORE_KEY = 'data'
@@ -13,17 +13,22 @@ const ACCENT = '#D97757'
 const EMPTY_CELL = 'rgba(128,128,128,0.18)'
 const MUTED = '#8a8a8a'
 const MODEL_COLORS: Record<string, string> = { Opus: ACCENT, Sonnet: '#6A9BCC', Haiku: '#8DA05A' }
+// The costliest conversations get a color each, in this order; the rest share OTHER.
+const CONVERSATION_COLORS = ['#D97757', '#6A9BCC', '#8DA05A', '#C9A94A', '#9B7BC8', '#4FA3A5', '#D46A8C', '#C48A5A']
+const OTHER = '#9A9A9A'
 
 const data = atom({ plugin: 'usage-card', key: 'data' } as const, null as UsageData | null)
 const status = atom({ plugin: 'usage-card', key: 'status' } as const, { isLoading: false } as UsageStatus)
 const tab = atom({ plugin: 'usage-card', key: 'tab' } as const, 'overview' as UsageTab)
 const range = atom({ plugin: 'usage-card', key: 'range' } as const, '30d' as UsageRange)
+const metric = atom({ plugin: 'usage-card', key: 'metric' } as const, 'cost' as UsageMetric)
+const groupBy = atom({ plugin: 'usage-card', key: 'groupBy' } as const, 'model' as UsageGroup)
 const isFresh = atom({ plugin: 'usage-card', key: 'isFresh' } as const, false)
 
 // Windows names it python or py, macOS and Linux python3. Trying python first skips Windows' Microsoft Store
 // python3 stub; where python is missing or Python 2, it fails and python3 runs next.
 const PYTHONS = ['python', 'python3', 'py']
-const TAB_LABELS: Record<UsageTab, string> = { overview: 'Overview', models: 'Models', conversations: 'Conversations' }
+const TAB_LABELS: Record<UsageTab, string> = { overview: 'Overview', daily: 'Daily' }
 const TOP_CONVERSATIONS = 25
 
 async function aggregate($: EngineInterface): Promise<string> {
@@ -144,14 +149,22 @@ function summarize(usage: UsageData, chosen: UsageRange): Summary {
 
 const modelTokens = (counts: number[]) => counts[0] + counts[1] + counts[2]
 
-type Conversation = { title: string; project: string; cost: number; tokens: number; messages: number; days: number }
+type Conversation = {
+  index: string
+  title: string
+  project: string
+  cost: number
+  tokens: number
+  messages: number
+  days: number
+}
 
-function conversations(usage: UsageData, keys: string[]): Conversation[] {
+function conversations(usage: UsageData, keys: string[], chosen: UsageMetric): Conversation[] {
   const byIndex = new Map<string, Conversation>()
   for (const key of keys) {
     for (const [index, [cost, tokens, messages]] of Object.entries(usage.days[key]?.sc ?? {})) {
       const [title, project] = usage.sessions?.[Number(index)] ?? ['', '']
-      const held = byIndex.get(index) ?? { title: title || 'Untitled', project, cost: 0, tokens: 0, messages: 0, days: 0 }
+      const held = byIndex.get(index) ?? { index, title: title || 'Untitled', project, cost: 0, tokens: 0, messages: 0, days: 0 }
       held.cost += cost
       held.tokens += tokens
       held.messages += messages
@@ -159,7 +172,8 @@ function conversations(usage: UsageData, keys: string[]): Conversation[] {
       byIndex.set(index, held)
     }
   }
-  return [...byIndex.values()].sort((a, b) => b.cost - a.cost || b.tokens - a.tokens)
+  const by = (c: Conversation) => (chosen === 'cost' ? c.cost : c.tokens)
+  return [...byIndex.values()].sort((a, b) => by(b) - by(a) || b.cost - a.cost)
 }
 
 const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 1)}…` : text)
@@ -247,35 +261,84 @@ function heatmapSvg(usage: UsageData, keys: string[]): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="system-ui, sans-serif">${parts.join('')}</svg>`
 }
 
-function barsSvg(usage: UsageData, keys: string[], models: string[]): string {
+/** One stack of the daily chart: a model, a conversation or the rest, with its value on each day of the range. */
+type Series = { label: string; color: string; values: number[] }
+
+const dayValue = (day: DayStat | undefined, chosen: UsageMetric) => (chosen === 'cost' ? dayCost(day) : dayTokens(day))
+const metricText = (n: number, chosen: UsageMetric) => (chosen === 'cost' ? usd(n) : `${fmt(n)} tokens`)
+
+function modelSeries(usage: UsageData, keys: string[], models: string[], chosen: UsageMetric): Series[] {
+  return models.map(model => ({
+    label: modelName(model),
+    color: modelColor(model),
+    values: keys.map(key => {
+      const counts = usage.days[key]?.md[model]
+      return !counts ? 0 : chosen === 'cost' ? counts[4] ?? 0 : modelTokens(counts)
+    }),
+  }))
+}
+
+/** The costliest conversations (or the heaviest, by tokens) a color each, and the rest of every day as Other. */
+function conversationSeries(usage: UsageData, keys: string[], ranked: Conversation[], chosen: UsageMetric): Series[] {
+  const shown = ranked.slice(0, CONVERSATION_COLORS.length)
+  const series: Series[] = shown.map((c, n) => ({
+    label: c.title,
+    color: CONVERSATION_COLORS[n],
+    values: keys.map(key => {
+      const per = usage.days[key]?.sc?.[c.index]
+      return !per ? 0 : chosen === 'cost' ? per[0] : per[1]
+    }),
+  }))
+  const rest = keys.map((key, n) =>
+    Math.max(0, dayValue(usage.days[key], chosen) - series.reduce((sum, s) => sum + s.values[n], 0)),
+  )
+  if (rest.some(v => v > (chosen === 'cost' ? 0.005 : 0))) series.push({ label: 'Other', color: OTHER, values: rest })
+  return series
+}
+
+/** A round number at or above n, for the chart's top line: 1, 2 or 5 times a power of ten. */
+function niceCeil(n: number): number {
+  if (n <= 0) return 1
+  const power = 10 ** Math.floor(Math.log10(n))
+  return ([1, 2, 5, 10].find(step => step * power >= n) ?? 10) * power
+}
+
+const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+function barsSvg(keys: string[], series: Series[], chosen: UsageMetric): string {
   const width = 560
-  const height = 170
-  const top = 18
+  const height = 190
+  const left = 44
+  const top = 10
   const bottom = 20
   const plot = height - top - bottom
-  const slot = width / keys.length
+  const slot = (width - left) / keys.length
   const bar = Math.max(1, slot * 0.7)
-  const max = Math.max(1, ...keys.map(key => dayTokens(usage.days[key])))
-  const parts: string[] = [
-    `<text x="0" y="11" font-size="10" fill="${MUTED}">${fmt(max)} tokens</text>`,
-    `<line x1="0" y1="${top + plot}" x2="${width}" y2="${top + plot}" stroke="${MUTED}" stroke-opacity="0.4"/>`,
-  ]
+  const totals = keys.map((_, n) => series.reduce((sum, s) => sum + s.values[n], 0))
+  const max = niceCeil(Math.max(...totals, chosen === 'cost' ? 0.01 : 1))
+  const axis = (v: number) => (chosen === 'cost' ? usd(v) : fmt(v))
+  const parts: string[] = []
+  for (const step of [0, 0.5, 1]) {
+    const y = top + plot - step * plot
+    parts.push(
+      `<line x1="${left}" y1="${y}" x2="${width}" y2="${y}" stroke="${MUTED}" stroke-opacity="${step === 0 ? 0.4 : 0.15}"/>`,
+      `<text x="${left - 6}" y="${y + 3}" font-size="10" fill="${MUTED}" text-anchor="end">${axis(max * step)}</text>`,
+    )
+  }
   keys.forEach((key, n) => {
-    const day = usage.days[key]
-    if (!day) return
     let y = top + plot
-    for (const model of models) {
-      const counts = day.md[model]
-      if (!counts) continue
-      const h = (modelTokens(counts) / max) * plot
+    for (const s of series) {
+      const v = s.values[n]
+      if (v <= 0) continue
+      const h = (v / max) * plot
       y -= h
       parts.push(
-        `<rect x="${(n * slot + (slot - bar) / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bar.toFixed(1)}" height="${h.toFixed(1)}" fill="${modelColor(model)}">` +
-          `<title>${key} ${modelName(model)}: ${fmt(modelTokens(counts))} tokens, ${usd(counts[4] ?? 0)}</title></rect>`,
+        `<rect x="${(left + n * slot + (slot - bar) / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bar.toFixed(1)}" height="${h.toFixed(1)}" fill="${s.color}">` +
+          `<title>${key} · ${escapeXml(s.label)}: ${metricText(v, chosen)} (day ${metricText(totals[n], chosen)})</title></rect>`,
       )
     }
   })
-  parts.push(`<text x="0" y="${height - 4}" font-size="10" fill="${MUTED}">${keys[0]}</text>`)
+  parts.push(`<text x="${left}" y="${height - 4}" font-size="10" fill="${MUTED}">${keys[0]}</text>`)
   parts.push(`<text x="${width}" y="${height - 4}" font-size="10" fill="${MUTED}" text-anchor="end">${keys[keys.length - 1]}</text>`)
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="system-ui, sans-serif">${parts.join('')}</svg>`
 }
@@ -294,9 +357,9 @@ function heatmapText(usage: UsageData, keys: string[]): string[] {
   return rows
 }
 
-function sparkline(usage: UsageData, keys: string[]): string {
+function sparkline(usage: UsageData, keys: string[], chosen: UsageMetric): string {
   const glyphs = '▁▂▃▄▅▆▇█'
-  const values = keys.slice(-60).map(key => dayTokens(usage.days[key]))
+  const values = keys.slice(-60).map(key => dayValue(usage.days[key], chosen))
   const max = Math.max(1, ...values)
   return values.map(v => (v === 0 ? ' ' : glyphs[Math.min(7, Math.floor((v / max) * 7.99))])).join('')
 }
@@ -314,7 +377,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
   const header = (
     <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
       <Box flexDirection="row" gap={1}>
-        {(['overview', 'models', 'conversations'] as const).map(name => (
+        {(['overview', 'daily'] as const).map(name => (
           <Button
             key={`tab-${name}`}
             label={TAB_LABELS[name]}
@@ -420,116 +483,146 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     )
   }
 
-  if (shownTab === 'conversations') {
-    const all = conversations(usage, summary.keys)
-    const shown = all.slice(0, TOP_CONVERSATIONS)
-    const columns: [string, string][] = [
-      ['Conversation', '40%'],
-      ['Project', '18%'],
-      ['Cost', '12%'],
-      ['Share', '10%'],
-      ['Tokens', '10%'],
-      ['Days', '10%'],
-    ]
-    return (
-      <Box flexDirection="column" gap={1} padding={1}>
-        {header}
-        <Text bold>Conversations by API cost</Text>
-        {all.length === 0 ? (
-          <Text dimColor>
-            No conversations in this range yet. Press ↻ to read your history again.
-          </Text>
-        ) : (
-          <Box flexDirection="column">
-            <Box flexDirection="row">
-              {columns.map(([name, width]) => (
-                <Box key={`chead-${name}`} width={width}>
-                  <Text dimColor>{name}</Text>
-                </Box>
-              ))}
-            </Box>
-            {shown.map((c, n) => (
-              <Box key={`conv-${n}`} flexDirection="row">
-                {[
-                  clip(c.title, 48),
-                  clip(c.project, 22),
-                  usd(c.cost),
-                  summary.cost > 0 ? `${((c.cost / summary.cost) * 100).toFixed(1)}%` : '—',
-                  fmt(c.tokens),
-                  String(c.days),
-                ].map((value, column) => (
-                  <Box key={`conv-${n}-${column}`} width={columns[column][1]}>
-                    <Text>{value}</Text>
-                  </Box>
-                ))}
+  // The daily tab: one chart, stacked by model or by conversation, of cost or tokens; the table under it follows.
+  const shownMetric = await read($, metric)
+  const shownGroup = await read($, groupBy)
+  const total = shownMetric === 'cost' ? summary.cost : summary.tokens
+  const share = (v: number) => (total > 0 ? `${((v / total) * 100).toFixed(1)}%` : '—')
+  const ranked = conversations(usage, summary.keys, shownMetric)
+  const models = summary.perModel.map(([model]) => model)
+  const series =
+    shownGroup === 'model'
+      ? modelSeries(usage, summary.keys, models, shownMetric)
+      : conversationSeries(usage, summary.keys, ranked, shownMetric)
+
+  const toggle = <T extends string>(prefix: string, options: [T, string][], shown: T, set: (v: T) => unknown) => (
+    <Box flexDirection="row" gap={0}>
+      {options.map(([value, label]) => (
+        <Button
+          key={`${prefix}-${value}`}
+          label={label}
+          variant={shown === value ? 'primary' : 'secondary'}
+          onPress={() => set(value)}
+        />
+      ))}
+    </Box>
+  )
+
+  const cell = (key: string, width: string, content: unknown) => (
+    <Box key={key} width={width}>
+      <Text>{content as string}</Text>
+    </Box>
+  )
+
+  const head = (columns: [string, string][]) => (
+    <Box flexDirection="row">
+      {columns.map(([name, width]) => (
+        <Box key={`head-${name}`} width={width}>
+          <Text dimColor>{name}</Text>
+        </Box>
+      ))}
+    </Box>
+  )
+
+  const modelColumns: [string, string][] = [
+    ['Model', '20%'],
+    ['Cost', '11%'],
+    ['Share', '9%'],
+    ['Tokens', '12%'],
+    ['Input', '12%'],
+    ['Output', '12%'],
+    ['Cache write', '12%'],
+    ['Cache read', '12%'],
+  ]
+  const conversationColumns: [string, string][] = [
+    ['Conversation', '42%'],
+    ['Project', '18%'],
+    ['Cost', '11%'],
+    ['Share', '9%'],
+    ['Tokens', '11%'],
+    ['Days', '9%'],
+  ]
+  const shownConversations = ranked.slice(0, TOP_CONVERSATIONS)
+  const rest = ranked.slice(shownConversations.length)
+
+  const table =
+    shownGroup === 'model' ? (
+      <Box flexDirection="column">
+        {head(modelColumns)}
+        {summary.perModel.map(([model, counts]) => {
+          const value = shownMetric === 'cost' ? counts[4] ?? 0 : modelTokens(counts)
+          return (
+            <Box key={`model-${model}`} flexDirection="row">
+              <Box width={modelColumns[0][1]}>
+                <Text>
+                  <Text color={modelColor(model)}>■</Text> {modelName(model)}
+                </Text>
               </Box>
-            ))}
+              {[usd(counts[4] ?? 0), share(value), fmt(modelTokens(counts)), fmt(counts[0]), fmt(counts[1]), fmt(counts[2]), fmt(counts[3])].map(
+                (text, n) => cell(`cell-${model}-${n}`, modelColumns[n + 1][1], text),
+              )}
+            </Box>
+          )
+        })}
+      </Box>
+    ) : ranked.length === 0 ? (
+      <Text dimColor>No conversations in this range yet. Press ↻ to read your history again.</Text>
+    ) : (
+      <Box flexDirection="column">
+        {head(conversationColumns)}
+        {shownConversations.map((c, n) => (
+          <Box key={`conv-${c.index}`} flexDirection="row">
+            <Box width={conversationColumns[0][1]}>
+              <Text>
+                <Text color={CONVERSATION_COLORS[n] ?? OTHER}>■</Text> {clip(c.title, 44)}
+              </Text>
+            </Box>
+            {[clip(c.project, 20), usd(c.cost), share(shownMetric === 'cost' ? c.cost : c.tokens), fmt(c.tokens), String(c.days)].map(
+              (text, column) => cell(`conv-${c.index}-${column}`, conversationColumns[column + 1][1], text),
+            )}
           </Box>
-        )}
-        {all.length > shown.length && (
+        ))}
+        {rest.length > 0 && (
           <Text dimColor>
-            {all.length - shown.length} more conversations, {usd(all.slice(shown.length).reduce((sum, c) => sum + c.cost, 0))} together.
+            {rest.length} more conversations, {usd(rest.reduce((sum, c) => sum + c.cost, 0))} together.
           </Text>
         )}
-        <Text dimColor>
-          A conversation's cost includes its subagents. A conversation that was compacted and continued
-          counts as a new one.
-        </Text>
-        {footer}
       </Box>
     )
-  }
 
-  const models = summary.perModel.map(([model]) => model)
   return (
     <Box flexDirection="column" gap={1} padding={1}>
       {header}
-      <Text bold>Tokens per day</Text>
-      {Svg ? (
-        <Svg source={barsSvg(usage, summary.keys, models)} alt="Tokens per day, stacked by model" isInteractive />
-      ) : (
-        <Text color="claude">{sparkline(usage, summary.keys)}</Text>
-      )}
-      <Box flexDirection="column">
-        <Box flexDirection="row">
-          <Box width="23%">
-            <Text dimColor>
-              Model
-            </Text>
-          </Box>
-          {['Tokens', 'Share', 'Cost', 'Input', 'Output', 'Cache write', 'Cache read'].map(name => (
-            <Box key={`head-${name}`} width="11%">
-              <Text dimColor>
-                {name}
-              </Text>
-            </Box>
-          ))}
+      <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
+        <Text>
+          <Text bold>{shownMetric === 'cost' ? 'Cost (USD)' : 'Tokens'}</Text>{' '}
+          {shownMetric === 'cost' ? usd(summary.cost) : fmt(summary.tokens)}
+        </Text>
+        <Box flexDirection="row" gap={1}>
+          {toggle<UsageMetric>('metric', [['cost', 'Cost'], ['tokens', 'Tokens']], shownMetric, v => update($, metric, () => v))}
+          {toggle<UsageGroup>(
+            'group',
+            [['model', 'By model'], ['conversation', 'By conversation']],
+            shownGroup,
+            v => update($, groupBy, () => v),
+          )}
         </Box>
-        {summary.perModel.map(([model, counts]) => (
-          <Box key={`model-${model}`} flexDirection="row">
-            <Box width="23%">
-              <Text>
-                <Text color={modelColor(model)}>■</Text> {modelName(model)}
-              </Text>
-            </Box>
-            {[
-              fmt(modelTokens(counts)),
-              summary.tokens > 0 ? `${((modelTokens(counts) / summary.tokens) * 100).toFixed(1)}%` : '—',
-              usd(counts[4] ?? 0),
-              fmt(counts[0]),
-              fmt(counts[1]),
-              fmt(counts[2]),
-              fmt(counts[3]),
-            ].map((value, n) => (
-              <Box key={`cell-${model}-${n}`} width="11%">
-                <Text>{value}</Text>
-              </Box>
-            ))}
-          </Box>
-        ))}
       </Box>
+      {Svg ? (
+        <Svg
+          source={barsSvg(summary.keys, series, shownMetric)}
+          alt={`${shownMetric === 'cost' ? 'Cost' : 'Tokens'} per day, stacked by ${shownGroup}`}
+          isInteractive
+        />
+      ) : (
+        <Text color="claude">{sparkline(usage, summary.keys, shownMetric)}</Text>
+      )}
+      {table}
       <Text dimColor>
-        Tokens = input + output + cache write. Cache reads re-use earlier context and are shown apart.
+        {shownGroup === 'model'
+          ? 'Tokens = input + output + cache write. Cache reads re-use earlier context and are shown apart.'
+          : 'A conversation counts its subagents, and the sessions that carry it on after compaction or a resume.'}{' '}
+        Cost is at standard API prices; on a Pro or Max plan you are not billed this.
       </Text>
       {footer}
     </Box>
