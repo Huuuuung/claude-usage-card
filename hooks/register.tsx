@@ -464,19 +464,22 @@ function barDetail(
         </Text>
         <Button key={`${id}-close`} label="✕" onPress={close} />
       </Box>
-      <Box flexDirection="row" flexWrap="wrap" columnGap={3}>
+      <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
         {shown.length === 0 ? (
           <Text dimColor>Nothing used.</Text>
         ) : (
           shown.map((part, n) => (
-            <Box key={`${id}-part-${n}`} flexDirection="row" gap={1} width={34}>
-              <Box flexGrow={1} flexShrink={1}>
+            // Fixed columns, so every part's value and share stand in line whatever its name's length.
+            <Box key={`${id}-part-${n}`} flexDirection="row" width={44}>
+              <Box width={26} overflow="hidden">
                 <Text wrap="truncate-end">
-                  <Text color={part.color}>■</Text> {clip(part.label, 22)}
+                  <Text color={part.color}>■</Text> {part.label}
                 </Text>
               </Box>
-              <Text>{show(part.value)}</Text>
-              <Box width={4} justifyContent="flex-end">
+              <Box width={13} justifyContent="flex-end">
+                <Text wrap="truncate-end">{show(part.value)}</Text>
+              </Box>
+              <Box width={5} justifyContent="flex-end">
                 <Text dimColor>{total > 0 ? `${Math.round((part.value / total) * 100)}%` : ''}</Text>
               </Box>
             </Box>
@@ -496,6 +499,7 @@ function drawDay(
   group: UsageGroup,
   setGroup: (group: UsageGroup) => unknown,
   isCards: boolean,
+  chartWidth: number,
   hour: string | null,
   setHour: (hour: string | null) => unknown,
 ) {
@@ -516,7 +520,9 @@ function drawDay(
           {note ? <Text dimColor> {note}</Text> : null}
         </Text>
       </Box>
-      <Text>{usd(value)}</Text>
+      <Box width={9} justifyContent="flex-end">
+        <Text>{usd(value)}</Text>
+      </Box>
       <Box width={5} justifyContent="flex-end">
         <Text dimColor>{`${(share(value) * 100).toFixed(0)}%`}</Text>
       </Box>
@@ -599,7 +605,7 @@ function drawDay(
                   tick: h % 6 === 0 ? hourLabel(h) : undefined,
                 })),
                 usd,
-                { width: 460, height: 76 },
+                { width: chartWidth, height: 76 },
                 hour,
                 pressed => setHour(pressed === hour ? null : pressed),
               )}
@@ -640,8 +646,14 @@ function drawDay(
   )
 }
 
+// About how many pixels a column of the pane is on the desktop, set low, so a chart sized by it fills most of the
+// width and never runs past the edge (which would cut off the latest days).
+const PX_PER_COLUMN = 7.4
+
 async function drawCard($: EngineInterface, e: RenderInput) {
   const elements = $.ui.resolve(e)
+  const paneColumns = (e.props as { bodyColumns?: number } | undefined)?.bodyColumns ?? 80
+  const panePx = Math.round(paneColumns * PX_PER_COLUMN)
   const { Box, Text, Button } = elements
   const Svg = 'Svg' in elements ? elements.Svg : undefined
   const usage = await read($, data)
@@ -714,7 +726,6 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     // The heatmap as cells that open a day: as many weeks as the pane is wide, by cost (tokens before costs).
     const byCost = summary.cost > 0
     const valueOf = (key: string) => (byCost ? dayCost(usage.days[key]) : dayTokens(usage.days[key]))
-    const paneColumns = (e.props as { bodyColumns?: number } | undefined)?.bodyColumns ?? 80
     // A 15px square takes about two of the pane's columns (an emoji Button about five).
     const firstUsed = Object.keys(usage.days).sort()[0] ?? usage.today
     // Weeks from the one holding the first day used (from its Sunday) through this one.
@@ -837,6 +848,8 @@ async function drawCard($: EngineInterface, e: RenderInput) {
           dayGroup,
           value => update($, groupBy, () => value),
           isCards,
+          // What the pane leaves beside the heatmap, less the gap, the panel's border and padding.
+          Math.max(320, Math.min(900, panePx - (LABEL_WIDTH + Math.ceil(shownKeys.length / 7) * PITCH) - 70)),
           await read($, openHour),
           value => update($, openHour, () => value),
         )
@@ -1002,7 +1015,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
               tick: n === 0 || n === summary.keys.length - 1 ? key : undefined,
             })),
             v => (shownMetric === 'cost' ? usd(v) : fmt(v)),
-            { width: 560, height: 170 },
+            { width: Math.max(420, panePx - 24), height: 200 },
             barOpen,
             pressed => update($, openBar, held => (held === pressed ? null : pressed)),
           )}
