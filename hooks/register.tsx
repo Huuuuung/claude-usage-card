@@ -24,8 +24,10 @@ const range = atom({ plugin: 'usage-card', key: 'range' } as const, '30d' as Usa
 const metric = atom({ plugin: 'usage-card', key: 'metric' } as const, 'cost' as UsageMetric)
 const groupBy = atom({ plugin: 'usage-card', key: 'groupBy' } as const, 'model' as UsageGroup)
 const selectedDay = atom({ plugin: 'usage-card', key: 'selectedDay' } as const, null as string | null)
-// Heatmap cells by level, the accent at rising strength; the open day in a color of its own.
-const CELL_FILLS = ['#80808030', `${ACCENT}4D`, `${ACCENT}80`, `${ACCENT}BF`, ACCENT]
+// Heatmap squares by level, from no use to the most; the open day in blue. Emoji, as a Button's label is text.
+const DAY_SQUARES = ['⬜', '🟨', '🟧', '🟥', '🟫']
+const DAY_SELECTED = '🟦'
+const WEEKDAY_NAMES = ['', 'Mon', '', 'Wed', '', 'Fri', '']
 const SELECTED = '#3B82F6'
 const isFresh = atom({ plugin: 'usage-card', key: 'isFresh' } as const, false)
 
@@ -302,19 +304,6 @@ function barsSvg(keys: string[], series: Series[], chosen: UsageMetric): string 
 }
 
 // The terminal draws no Svg: a block-character heatmap and sparkline stand in.
-function heatmapText(usage: UsageData, keys: string[]): string[] {
-  const shown = keys.slice(-26 * 7)
-  const lead = weekday(shown[0])
-  const level = levels(shown.map(key => dayTokens(usage.days[key])))
-  const glyphs = ['·', '░', '▒', '▓', '█']
-  const rows = Array.from({ length: 7 }, () => '')
-  for (let slot = 0; slot < lead; slot += 1) rows[slot] += ' '
-  shown.forEach((key, n) => {
-    rows[(lead + n) % 7] += glyphs[level(dayTokens(usage.days[key]))]
-  })
-  return rows
-}
-
 function sparkline(usage: UsageData, keys: string[], chosen: UsageMetric): string {
   const glyphs = '▁▂▃▄▅▆▇█'
   const values = keys.slice(-60).map(key => dayValue(usage.days[key], chosen))
@@ -324,44 +313,58 @@ function sparkline(usage: UsageData, keys: string[], chosen: UsageMetric): strin
 
 type Elements = ReturnType<EngineInterface['ui']['resolve']>
 
-function hoursSvg(day: DayStat): string {
+/** One stack of the hour chart: who it is, its color, and its US$ by hour ("0" to "23"). */
+type HourLayer = { label: string; color: string; hours: Record<string, number> }
+
+/** A day's cost by hour, each hour's bar stacked by the layers in order, the first at the bottom. */
+function hoursSvg(day: DayStat, layers: HourLayer[]): string {
   const width = 560
-  const height = 96
+  const height = 110
   const left = 44
   const top = 8
   const bottom = 18
   const plot = height - top - bottom
   const slot = (width - left) / 24
-  const values = day.hc ?? day.h
-  const isCost = day.hc !== undefined
-  const max = niceCeil(Math.max(...values, isCost ? 0.01 : 1))
-  const axis = (v: number) => (isCost ? usd(v) : fmt(v))
+  const totals = Array.from({ length: 24 }, (_, hour) => layers.reduce((sum, layer) => sum + (layer.hours[hour] ?? 0), 0))
+  const max = niceCeil(Math.max(...totals, 0.01))
   const parts: string[] = []
-  for (const step of [0, 1]) {
+  for (const step of [0, 0.5, 1]) {
     const y = top + plot - step * plot
     parts.push(
       `<line x1="${left}" y1="${y}" x2="${width}" y2="${y}" stroke="${MUTED}" stroke-opacity="${step === 0 ? 0.4 : 0.15}"/>`,
-      `<text x="${left - 6}" y="${y + 3}" font-size="10" fill="${MUTED}" text-anchor="end">${axis(max * step)}</text>`,
+      `<text x="${left - 6}" y="${y + 3}" font-size="10" fill="${MUTED}" text-anchor="end">${usd(max * step)}</text>`,
     )
   }
-  values.forEach((v, hour) => {
-    const h = (v / max) * plot
+  for (let hour = 0; hour < 24; hour += 1) {
     const x = left + hour * slot + slot * 0.15
-    if (v > 0) {
+    const span = `${String(hour).padStart(2, '0')}:00–${String(hour + 1).padStart(2, '0')}:00`
+    let base = top + plot
+    for (const layer of layers) {
+      const v = layer.hours[hour] ?? 0
+      if (v <= 0) continue
+      const h = (v / max) * plot
+      base -= h
       parts.push(
-        `<rect x="${x.toFixed(1)}" y="${(top + plot - h).toFixed(1)}" width="${(slot * 0.7).toFixed(1)}" height="${h.toFixed(1)}" fill="${ACCENT}">` +
-          `<title>${String(hour).padStart(2, '0')}:00–${String(hour + 1).padStart(2, '0')}:00 · ${axis(v)}, ${day.h[hour]} messages</title></rect>`,
+        `<rect x="${x.toFixed(1)}" y="${base.toFixed(1)}" width="${(slot * 0.7).toFixed(1)}" height="${h.toFixed(1)}" fill="${layer.color}">` +
+          `<title>${span} · ${escapeXml(layer.label)} ${usd(v)} of ${usd(totals[hour])}, ${day.h[hour]} messages</title></rect>`,
       )
     }
     if (hour % 6 === 0) {
       parts.push(`<text x="${x.toFixed(1)}" y="${height - 4}" font-size="10" fill="${MUTED}">${hourLabel(hour)}</text>`)
     }
-  })
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="system-ui, sans-serif">${parts.join('')}</svg>`
 }
 
 /** What one day went on: its totals, its hours, its models and its conversations, with a way to the days beside it. */
-function drawDay(elements: Elements, usage: UsageData, key: string, open: (key: string | null) => unknown) {
+function drawDay(
+  elements: Elements,
+  usage: UsageData,
+  key: string,
+  open: (key: string | null) => unknown,
+  group: UsageGroup,
+  setGroup: (group: UsageGroup) => unknown,
+) {
   const { Box, Text, Button } = elements
   const Svg = 'Svg' in elements ? elements.Svg : undefined
   const day = usage.days[key]
@@ -395,6 +398,30 @@ function drawDay(elements: Elements, usage: UsageData, key: string, open: (key: 
   const talks = Object.entries(day?.sc ?? {}).sort((a, b) => b[1][0] - a[1][0])
   const shownTalks = talks.slice(0, 6)
   const restTalks = talks.slice(shownTalks.length).reduce((sum, [, per]) => sum + per[0], 0)
+  const talkTitle = (index: string) => usage.sessions?.[Number(index)]?.[0] || 'Untitled'
+
+  // The hour chart's stacks: each model in its color, or the day's top conversations in the colors of the list
+  // under it, with what the rest cost as Other.
+  const allHours: Record<string, number> = Object.fromEntries((day?.hc ?? []).map((v, hour) => [String(hour), v]))
+  const layers: HourLayer[] =
+    group === 'model'
+      ? models.map(([model]) => ({ label: modelName(model), color: modelColor(model), hours: day?.hm?.[model] ?? {} }))
+      : shownTalks.map(([index], n) => ({
+          label: clip(talkTitle(index), 40),
+          color: CONVERSATION_COLORS[n] ?? OTHER,
+          hours: day?.hs?.[index] ?? {},
+        }))
+  if (group === 'conversation') {
+    const rest: Record<string, number> = {}
+    for (const [hour, v] of Object.entries(allHours)) {
+      const left = v - layers.reduce((sum, layer) => sum + (layer.hours[hour] ?? 0), 0)
+      if (left > 0.0005) rest[hour] = left
+    }
+    layers.push({ label: 'Other conversations', color: OTHER, hours: rest })
+  }
+  // Days counted before the split by hour was kept have only the totals: one stack, in the accent.
+  const isSplit = group === 'model' ? day?.hm !== undefined : day?.hs !== undefined
+  const shownLayers = isSplit ? layers : [{ label: 'All', color: ACCENT, hours: allHours }]
 
   return (
     <Box key="day-detail" flexDirection="column" gap={1} paddingX={1} paddingY={1} borderStyle="round" borderColor={SELECTED}>
@@ -415,9 +442,26 @@ function drawDay(elements: Elements, usage: UsageData, key: string, open: (key: 
       </Box>
       {day && day.m > 0 && (
         <Box flexDirection="column" gap={1}>
-          <Text bold>By hour</Text>
+          <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
+            <Text bold>By hour</Text>
+            <Box flexDirection="row" gap={0}>
+              {(
+                [
+                  ['model', 'By model'],
+                  ['conversation', 'By conversation'],
+                ] as const
+              ).map(([value, label]) => (
+                <Button
+                  key={`day-group-${value}`}
+                  label={label}
+                  variant={group === value ? 'primary' : 'secondary'}
+                  onPress={() => setGroup(value)}
+                />
+              ))}
+            </Box>
+          </Box>
           {Svg ? (
-            <Svg source={hoursSvg(day)} alt={`What ${key} went on, by hour`} isInteractive />
+            <Svg source={hoursSvg(day, shownLayers)} alt={`What ${key} went on, by hour`} isInteractive />
           ) : (
             <Text color="claude">{(day.hc ?? day.h).map(v => (v > 0 ? '▇' : ' ')).join('')}</Text>
           )}
@@ -428,8 +472,8 @@ function drawDay(elements: Elements, usage: UsageData, key: string, open: (key: 
           <Text bold>By conversation</Text>
           <Box flexDirection="column">
             {shownTalks.map(([index, per], n) => {
-              const [title, project] = usage.sessions?.[Number(index)] ?? ['', '']
-              return row(`day-conv-${index}`, CONVERSATION_COLORS[n] ?? OTHER, title || 'Untitled', per[0], project)
+              const project = usage.sessions?.[Number(index)]?.[1]
+              return row(`day-conv-${index}`, CONVERSATION_COLORS[n] ?? OTHER, talkTitle(index), per[0], project)
             })}
             {restTalks > 0.005 && row('day-conv-rest', OTHER, `${talks.length - shownTalks.length} more`, restTalks)}
           </Box>
@@ -443,7 +487,6 @@ async function drawCard($: EngineInterface, e: RenderInput) {
   const elements = $.ui.resolve(e)
   const { Box, Text, Button } = elements
   const Svg = 'Svg' in elements ? elements.Svg : undefined
-  const Client = 'Client' in elements ? elements.Client : undefined
   const usage = await read($, data)
   const state = await read($, status)
   const shownTab = await read($, tab)
@@ -518,33 +561,49 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const valueOf = (key: string) => (byCost ? dayCost(usage.days[key]) : dayTokens(usage.days[key]))
     const paneColumns = (e.props as { bodyColumns?: number } | undefined)?.bodyColumns ?? 80
     const weeks = Math.max(4, Math.min(53, Math.floor((paneColumns - 8) / 2)))
-    const shownKeys = summary.keys.slice(-(weeks * 7 - (6 - weekday(usage.today))))
-    const lead = weekday(shownKeys[0])
+    // Back from today to the Sunday that many weeks ago, whatever the range, so every row is one weekday.
+    const shownCount = weeks * 7 - (6 - weekday(usage.today))
+    const shownKeys = Array.from({ length: shownCount }, (_, n) => toKey(toTime(usage.today) - (shownCount - 1 - n) * DAY_MS))
     const level = levels(shownKeys.map(valueOf))
     const daySelected = await read($, selectedDay)
-    // Each shown day with its fill and the line hovering it shows; the region posts back the day clicked.
-    // The region lays every name and square in a Box of its own width, so they keep to the pointer's cells.
-    const heatmapGrid = Client && (
+    const dayGroup = await read($, groupBy)
+    // A row a weekday, Sunday on top, each day a plain Button whose label is a colored square: a Button's label is
+    // text alone, so the color is the glyph's. The weeks start on a Sunday, so only the last week ends short.
+    const heatmapGrid = (
       <Box flexDirection="column">
-      <Client
-        key="heatmap"
-        module="./heatmap.tsx"
-        props={{
-          lead,
-          cells: shownKeys.map(key => [
-            key,
-            CELL_FILLS[level(valueOf(key))],
-            `${key} · ${usd(dayCost(usage.days[key]))} · ${fmt(dayTokens(usage.days[key]))} tokens · ${usage.days[key]?.m ?? 0} messages`,
-          ]),
-          selected: daySelected,
-          selectedColor: SELECTED,
-        }}
-      />
+        {WEEKDAY_NAMES.map((name, row) => (
+          <Box key={`heat-row-${row}`} flexDirection="row">
+            <Box width={4}>
+              <Text dimColor>{name}</Text>
+            </Box>
+            {shownKeys
+              .filter((_, n) => n % 7 === row)
+              .map(key => (
+                <Button
+                  key={`day-${key}`}
+                  plain
+                  label={key === daySelected ? DAY_SELECTED : DAY_SQUARES[level(valueOf(key))]}
+                  onPress={() => update($, selectedDay, held => (held === key ? null : key))}
+                />
+              ))}
+          </Box>
+        ))}
+        <Text dimColor>
+          {`${shownKeys[0]} – ${shownKeys[shownKeys.length - 1]} · `}
+          {DAY_SQUARES.join(' ')} less → more · click a day to see what it went on
+        </Text>
       </Box>
     )
 
     const dayDetail = daySelected
-      ? drawDay(elements, usage, daySelected, key => update($, selectedDay, () => key))
+      ? drawDay(
+          elements,
+          usage,
+          daySelected,
+          key => update($, selectedDay, () => key),
+          dayGroup,
+          value => update($, groupBy, () => value),
+        )
       : null
     return (
       <Box flexDirection="column" gap={1} padding={1}>
@@ -563,20 +622,8 @@ async function drawCard($: EngineInterface, e: RenderInput) {
           Current streak <Text bold>{summary.current}d</Text> · Longest streak{' '}
           <Text bold>{summary.longest}d</Text>
         </Text>
-        {heatmapGrid ? (
-          <Box flexDirection="column" gap={1}>
-            {heatmapGrid}
-            {dayDetail}
-          </Box>
-        ) : (
-          <Box flexDirection="column">
-            {heatmapText(usage, summary.keys).map((row, n) => (
-              <Text key={`heat-${n}`} color="claude">
-                {row}
-              </Text>
-            ))}
-          </Box>
-        )}
+        {heatmapGrid}
+        {dayDetail}
         <Text dimColor>
           Cost is what these tokens would cost at standard API prices, with cache reads and writes priced
           as they were used. On a Pro or Max plan you are not billed this.
@@ -773,13 +820,4 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawCard($, e))
-  // The heatmap region posts the day clicked: open it, or close it when it was open.
-  on('ui.message', async ($, e) => {
-    const data = e.data as { open?: unknown } | null
-    if (e.element === 'heatmap' && typeof data?.open === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.open)) {
-      const day = data.open
-      await update($, selectedDay, held => (held === day ? null : day))
-    }
-    return {}
-  })
 }

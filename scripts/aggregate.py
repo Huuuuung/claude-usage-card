@@ -257,7 +257,7 @@ def main():
         day = days.get(key)
         if day is None:
             day = days[key] = {"m": 0, "i": 0, "o": 0, "cw": 0, "cr": 0, "c": 0.0, "h": [0] * 24, "hc": [0.0] * 24,
-                               "md": {}, "s": set(), "sc": {}}
+                               "md": {}, "s": set(), "sc": {}, "hm": {}, "hs": {}}
         return day, local.hour
 
     def index_of(session):
@@ -272,7 +272,8 @@ def main():
         """Per conversation, subagents' work included: US$, tokens, messages."""
         if not session:
             return
-        per = day["sc"].setdefault(index_of(session), [0.0, 0, 0])
+        index = index_of(session)
+        per = day["sc"].setdefault(index, [0.0, 0, 0])
         per[0] += usd
         per[1] += tokens
         per[2] += 1
@@ -288,6 +289,13 @@ def main():
         day["cr"] += cr
         day["c"] += usd
         day["hc"][hour] += usd
+        # Per hour, by model and by conversation: {model or index: {hour: US$}}, the hours that cost something.
+        if usd > 0:
+            by_model = day["hm"].setdefault(model, {})
+            by_model[hour] = by_model.get(hour, 0.0) + usd
+            if session:
+                by_talk = day["hs"].setdefault(index_of(session), {})
+                by_talk[hour] = by_talk.get(hour, 0.0) + usd
         # Per model: input, output, cache write, cache read, US$.
         per = day["md"].setdefault(model, [0, 0, 0, 0, 0.0])
         for n, v in enumerate((i, o, cw, cr, usd)):
@@ -310,6 +318,9 @@ def main():
             per[4] = round(per[4], 4)
         for per in day["sc"].values():
             per[0] = round(per[0], 4)
+        for split in (day["hm"], day["hs"]):
+            for owner, hours in split.items():
+                split[owner] = {h: round(v, 4) for h, v in hours.items()}
 
     # By conversation index: title, then the project folder it ran in. The title is the one its latest session
     # carries, as the app shows it; the first prompt is the first session's.

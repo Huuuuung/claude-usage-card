@@ -13,6 +13,9 @@ export type DayStat = {
   h: number[]
   /** US$ per hour of the day. */
   hc?: number[]
+  /** US$ per hour by model and by conversation index: {owner: {hour: US$}}. */
+  hm?: Record<string, Record<string, number>>
+  hs?: Record<string, Record<string, number>>
   md: Record<string, number[]>
   s: number[]
   /** Per conversation, by session index: [US$, tokens, messages], subagents' work included. */

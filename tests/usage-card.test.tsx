@@ -60,15 +60,14 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
     expect((await ui.find({ type: 'Text', text: /Harry Potter/ }))?.text).toContain('5.5×')
 
     {
-      // A click on the heatmap's last cell (today) opens it; a post opens another day, which steps back and closes.
-      await ui.pointer({ type: 'down', x: 999, y: 0, button: 'left' })
-      await ui.pointer({ type: 'up', x: 999, y: 0, button: 'left' })
-      expect(await ui.find({ type: 'Text', text: /Nothing used this day/ })).toBeUndefined()
-      await ui.post({ open: '2026-10-20' }, { in: 'heatmap' })
+      // A day of the heatmap opens under it, its hours stacked either way, steps to the day before, and closes.
+      await ui.press({ key: 'day-2026-10-20' })
       expect((await ui.find({ type: 'Text', text: /Tuesday, Oct 20, 2026/ }))?.text).toContain('Oct 20')
       expect((await ui.find({ type: 'Text', text: /^\$10\.50 · / }))?.text).toContain('10 messages')
       expect((await ui.find({ type: 'Text', text: /Game trailer planning/ }))?.text).toContain('Game trailer planning')
       expect((await ui.find({ type: 'Text', text: /^76%$/ }))?.text).toBe('76%')
+      await ui.press({ key: 'day-group-conversation' })
+      await ui.press({ key: 'day-group-model' })
       await ui.press({ key: 'day-prev' })
       expect((await ui.find({ type: 'Text', text: /Nothing used this day/ }))?.text).toContain('Nothing')
       await ui.press({ key: 'day-close' })
