@@ -7,8 +7,6 @@ const PANE = 'usage-card'
 const STORE_KEY = 'data'
 const REFRESH_MS = 10 * 60 * 1000
 const DAY_MS = 24 * 60 * 60 * 1000
-// "Harry Potter and the Philosopher's Stone" runs about 77,000 words, roughly 100,000 tokens.
-const BOOK_TOKENS = 100_000
 const ACCENT = '#D97757'
 const EMPTY_CELL = 'rgba(128,128,128,0.18)'
 const MUTED = '#8a8a8a'
@@ -212,13 +210,6 @@ function usd(n: number): string {
 
 const hourLabel =(h: number) => `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}`
 
-function ago(ms: number): string {
-  const minutes = Math.round(ms / 60000)
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes}m ago`
-  return `${Math.round(minutes / 60)}h ago`
-}
-
 function levels(values: number[]): (v: number) => number {
   const sorted = values.filter(v => v > 0).sort((a, b) => a - b)
   const cut = (q: number) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
@@ -323,8 +314,8 @@ type HourLayer = { label: string; color: string; hours: Record<string, number> }
 
 /** A day's cost by hour, each hour's bar stacked by the layers in order, the first at the bottom. */
 function hoursSvg(day: DayStat, layers: HourLayer[]): string {
-  const width = 560
-  const height = 110
+  const width = 460
+  const height = 84
   const left = 44
   const top = 8
   const bottom = 18
@@ -378,30 +369,25 @@ function drawDay(
   const next = toKey(toTime(key) + DAY_MS)
   const name = new Date(toTime(key)).toLocaleString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
   const share = (v: number) => (cost > 0 ? v / cost : 0)
-  const bar = (fraction: number, color: string) => (
-    <Text color={color}>{'█'.repeat(Math.max(1, Math.round(fraction * 24)))}</Text>
-  )
+  // One line of a list: its color, its name (and project, dim), its cost and its share of the day.
   const row = (rowKey: string, color: string, label: string, value: number, note?: string) => (
-    <Box key={rowKey} flexDirection="row">
-      <Box width="34%">
-        <Text>
-          <Text color={color}>■</Text> {clip(label, 40)}
+    <Box key={rowKey} flexDirection="row" gap={1}>
+      <Box flexGrow={1} flexShrink={1}>
+        <Text wrap="truncate-end">
+          <Text color={color}>■</Text> {clip(label, 34)}
           {note ? <Text dimColor> {note}</Text> : null}
         </Text>
       </Box>
-      <Box width="12%">
-        <Text>{usd(value)}</Text>
-      </Box>
-      <Box width="9%">
+      <Text>{usd(value)}</Text>
+      <Box width={5} justifyContent="flex-end">
         <Text dimColor>{`${(share(value) * 100).toFixed(0)}%`}</Text>
       </Box>
-      <Box width="45%">{bar(share(value), color)}</Box>
     </Box>
   )
 
   const models = Object.entries(day?.md ?? {}).sort((a, b) => (b[1][4] ?? 0) - (a[1][4] ?? 0))
   const talks = Object.entries(day?.sc ?? {}).sort((a, b) => b[1][0] - a[1][0])
-  const shownTalks = talks.slice(0, 6)
+  const shownTalks = talks.slice(0, 5)
   const restTalks = talks.slice(shownTalks.length).reduce((sum, [, per]) => sum + per[0], 0)
   const talkTitle = (index: string) => usage.sessions?.[Number(index)]?.[0] || 'Untitled'
 
@@ -428,59 +414,57 @@ function drawDay(
   const isSplit = group === 'model' ? day?.hm !== undefined : day?.hs !== undefined
   const shownLayers = isSplit ? layers : [{ label: 'All', color: ACCENT, hours: allHours }]
 
+  // Compact, to sit beside the heatmap: a line of totals with the way to the days beside it, the hours, and the
+  // models and conversations side by side.
   return (
-    <Box key="day-detail" flexDirection="column" gap={1} paddingX={1} paddingY={1} borderStyle="round" borderColor={SELECTED}>
-      <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
-        <Box flexDirection="column">
+    <Box key="day-detail" flexDirection="column" flexGrow={1} minWidth={44} paddingX={1} borderStyle="round" borderColor={SELECTED}>
+      <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+        <Text>
           <Text bold>{name}</Text>
           <Text dimColor>
             {day
-              ? `${usd(cost)} · ${fmt(dayTokens(day))} tokens · ${day.m} messages · ${day.s.length} sessions`
-              : 'Nothing used this day.'}
+              ? ` · ${usd(cost)} · ${fmt(dayTokens(day))} tokens · ${day.m} messages`
+              : ' · Nothing used this day.'}
           </Text>
-        </Box>
-        <Box flexDirection="row" gap={1}>
-          <Button key="day-prev" label="‹ Prev" onPress={() => open(prev)} />
-          {next <= usage.today && <Button key="day-next" label="Next ›" onPress={() => open(next)} />}
-          <Button key="day-close" label="Close" onPress={() => open(null)} />
+        </Text>
+        <Box flexDirection="row" gap={0}>
+          <Button key="day-prev" label="‹" onPress={() => open(prev)} />
+          {next <= usage.today && <Button key="day-next" label="›" onPress={() => open(next)} />}
+          <Button key="day-close" label="✕" onPress={() => open(null)} />
         </Box>
       </Box>
       {day && day.m > 0 && (
-        <Box flexDirection="column" gap={1}>
-          <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
-            <Text bold>By hour</Text>
-            <Box flexDirection="row" gap={0}>
-              {(
-                [
-                  ['model', 'By model'],
-                  ['conversation', 'By conversation'],
-                ] as const
-              ).map(([value, label]) => (
-                <Button
-                  key={`day-group-${value}`}
-                  label={label}
-                  variant={group === value ? 'primary' : 'secondary'}
-                  onPress={() => setGroup(value)}
-                />
-              ))}
-            </Box>
+        <Box flexDirection="column">
+          <Box flexDirection="row" justifyContent="flex-end" gap={0}>
+            {(
+              [
+                ['model', 'Models'],
+                ['conversation', 'Conversations'],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={`day-group-${value}`}
+                label={label}
+                variant={group === value ? 'primary' : 'secondary'}
+                onPress={() => setGroup(value)}
+              />
+            ))}
           </Box>
           {Svg ? (
             <Svg source={hoursSvg(day, shownLayers)} alt={`What ${key} went on, by hour`} isInteractive />
           ) : (
             <Text color="claude">{(day.hc ?? day.h).map(v => (v > 0 ? '▇' : ' ')).join('')}</Text>
           )}
-          <Text bold>By model</Text>
-          <Box flexDirection="column">
-            {models.map(([model, counts]) => row(`day-model-${model}`, modelColor(model), modelName(model), counts[4] ?? 0))}
-          </Box>
-          <Text bold>By conversation</Text>
-          <Box flexDirection="column">
-            {shownTalks.map(([index, per], n) => {
-              const project = usage.sessions?.[Number(index)]?.[1]
-              return row(`day-conv-${index}`, CONVERSATION_COLORS[n] ?? OTHER, talkTitle(index), per[0], project)
-            })}
-            {restTalks > 0.005 && row('day-conv-rest', OTHER, `${talks.length - shownTalks.length} more`, restTalks)}
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+            <Box flexDirection="column" flexGrow={1} minWidth={24}>
+              {models.map(([model, counts]) => row(`day-model-${model}`, modelColor(model), modelName(model), counts[4] ?? 0))}
+            </Box>
+            <Box flexDirection="column" flexGrow={2} minWidth={30}>
+              {shownTalks.map(([index, per], n) =>
+                row(`day-conv-${index}`, CONVERSATION_COLORS[n] ?? OTHER, talkTitle(index), per[0]),
+              )}
+              {restTalks > 0.005 && row('day-conv-rest', OTHER, `${talks.length - shownTalks.length} more`, restTalks)}
+            </Box>
           </Box>
         </Box>
       )}
@@ -496,7 +480,6 @@ async function drawCard($: EngineInterface, e: RenderInput) {
   const state = await read($, status)
   const shownTab = await read($, tab)
   const shownRange = await read($, range)
-  const now = await $.clock.now()
 
   const header = (
     <Box flexDirection="row" justifyContent="space-between" flexWrap="wrap" gap={1}>
@@ -530,9 +513,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
         ? 'Updating…'
         : state.error
           ? `Could not update: ${state.error}`
-          : usage
-            ? `Updated ${ago(now - usage.generatedAt)} · from this computer's Claude Code history`
-            : ''}
+          : ''}
     </Text>
   )
 
@@ -559,7 +540,6 @@ async function drawCard($: EngineInterface, e: RenderInput) {
   )
 
   if (shownTab === 'overview') {
-    const books = summary.tokens / BOOK_TOKENS
 
     // The heatmap as cells that open a day: as many weeks as the pane is wide, by cost (tokens before costs).
     const byCost = summary.cost > 0
@@ -694,23 +674,12 @@ async function drawCard($: EngineInterface, e: RenderInput) {
           {tile('Active days', `${summary.activeDays}/${summary.keys.length}`)}
           {tile('Peak hour', summary.peakHour === null ? '—' : hourLabel(summary.peakHour))}
           {tile('Favorite model', summary.favorite ? modelName(summary.favorite) : '—')}
+          {tile('Streak', `${summary.current}d · best ${summary.longest}d`)}
         </Box>
-        <Text dimColor>
-          Current streak <Text bold>{summary.current}d</Text> · Longest streak{' '}
-          <Text bold>{summary.longest}d</Text>
-        </Text>
-        {heatmapGrid}
-        {dayDetail}
-        <Text dimColor>
-          Cost is what these tokens would cost at standard API prices, with cache reads and writes priced
-          as they were used. On a Pro or Max plan you are not billed this.
-        </Text>
-        {books >= 1 && (
-          <Text>
-            You've used ~{books >= 10 ? Math.round(books) : books.toFixed(1)}× more tokens than{' '}
-            <Text italic>Harry Potter and the Philosopher's Stone</Text>.
-          </Text>
-        )}
+        <Box flexDirection="row" flexWrap="wrap" gap={2} alignItems="flex-start">
+          {heatmapGrid}
+          {dayDetail}
+        </Box>
         {footer}
       </Box>
     )

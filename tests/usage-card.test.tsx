@@ -56,14 +56,14 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
     expect((await ui.find({ type: 'Text', text: /^\$11\.00$/ }))?.text).toBe('$11.00')
     expect((await ui.find({ type: 'Text', text: /^\$0\.00$/ }))?.text).toBe('$0.00')
     expect((await ui.find({ type: 'Text', text: /^9 PM$/ }))?.text).toBe('9 PM')
-    expect((await ui.find({ type: 'Text', text: /Current streak/ }))?.text).toContain('3d')
-    expect((await ui.find({ type: 'Text', text: /Harry Potter/ }))?.text).toContain('5.5×')
+    expect((await ui.find({ type: 'Text', text: /best/ }))?.text).toBe('3d · best 3d')
+    expect(await ui.find({ type: 'Text', text: /Harry Potter|Cost is what/ })).toBeUndefined()
 
     {
       // A day of the heatmap opens under it, its hours stacked either way, steps to the day before, and closes.
       await ui.press({ key: 'day-2026-10-20' })
       expect((await ui.find({ type: 'Text', text: /Tuesday, Oct 20, 2026/ }))?.text).toContain('Oct 20')
-      expect((await ui.find({ type: 'Text', text: /^\$10\.50 · / }))?.text).toContain('10 messages')
+      expect((await ui.find({ type: 'Text', text: / · \$10\.50 · / }))?.text).toContain('10 messages')
       expect((await ui.find({ type: 'Text', text: /Game trailer planning/ }))?.text).toContain('Game trailer planning')
       expect((await ui.find({ type: 'Text', text: /^76%$/ }))?.text).toBe('76%')
       await ui.press({ key: 'day-group-conversation' })
