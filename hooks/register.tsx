@@ -27,8 +27,11 @@ const selectedDay = atom({ plugin: 'usage-card', key: 'selectedDay' } as const, 
 // Heatmap squares by level, from no use to the most; the open day in blue. Emoji, as a Button's label is text.
 const DAY_SQUARES = ['⬜', '🟨', '🟧', '🟥', '🟫']
 const DAY_SELECTED = '🟦'
-// The same levels as shades from white to the accent, as the heatmap first drew them.
-const DAY_SHADES = ['#EBE7E1', '#F4D2C5', '#ECB29C', '#E3906F', ACCENT]
+// The heatmap as first drawn: 12px squares 3px apart, the accent at rising strength, names in a 28px column.
+const CELL = 12
+const PITCH = 15
+const LABEL_WIDTH = 28
+const OPACITY = [0, 0.3, 0.5, 0.75, 1]
 const WEEKDAY_NAMES = ['', 'Mon', '', 'Wed', '', 'Fri', '']
 const SELECTED = '#3B82F6'
 const isFresh = atom({ plugin: 'usage-card', key: 'isFresh' } as const, false)
@@ -562,10 +565,10 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const byCost = summary.cost > 0
     const valueOf = (key: string) => (byCost ? dayCost(usage.days[key]) : dayTokens(usage.days[key]))
     const paneColumns = (e.props as { bodyColumns?: number } | undefined)?.bodyColumns ?? 80
-    // A square takes two of the pane's columns (an emoji Button on the terminal about five); no weeks before the first day used.
+    // A 15px square takes about two of the pane's columns (an emoji Button about five); no weeks before the first day used.
     const firstUsed = Object.keys(usage.days).sort()[0] ?? usage.today
     const weeksUsed = Math.floor((toTime(usage.today) - toTime(firstUsed)) / DAY_MS / 7) + 2
-    const weeks = Math.max(4, Math.min(53, weeksUsed, Math.floor((paneColumns - 6) / (e.surface === 'terminal' ? 5 : 2))))
+    const weeks = Math.max(4, Math.min(53, weeksUsed, Math.floor((paneColumns - 6) / (e.surface === 'desktop' ? 2 : 5))))
     // Back from today to the Sunday that many weeks ago, whatever the range, so every row is one weekday.
     const shownCount = weeks * 7 - (6 - weekday(usage.today))
     const shownKeys = Array.from({ length: shownCount }, (_, n) => toKey(toTime(usage.today) - (shownCount - 1 - n) * DAY_MS))
@@ -574,70 +577,97 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const dayGroup = await read($, groupBy)
     // A row a weekday, Sunday on top, no names beside them (a name pushes its row along, as widths here are not kept), each day a plain Button whose label is a colored square: a Button's label is
     // text alone, so the color is the glyph's. The weeks start on a Sunday, so only the last week ends short.
-    // A row a weekday, Sunday on top, each day a plain Button holding a square in its shade, from white to the
-    // accent; the open day in blue. On the monospaced cell, so names, squares and month labels keep one grid.
-    // The terminal's engine takes neither, so there a day's label is a colored emoji square.
-    const isTerminal = e.surface === 'terminal'
+    // On the desktop the heatmap is drawn as it first was (12px squares, 3px apart, white to the accent), a still
+    // picture a square, each the card of a plain Button so a day opens on a click; names and months are pictures
+    // of the same pitch, so all of it keeps one grid. Elsewhere a day is a Button labelled with an emoji square.
+    const isCards = e.surface === 'desktop' && Svg !== undefined
     const weekOf = (key: string) => Math.floor(shownKeys.indexOf(key) / 7)
-    const months = shownKeys
-      .filter(key => key.endsWith('-01'))
-      .map(key => [weekOf(key), new Date(toTime(key)).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })] as const)
-    const heatmapGrid = (
-      <Box flexDirection="column" {...(isTerminal ? {} : { mono: true })}>
-        {!isTerminal && (
-          <Box flexDirection="row" height={1}>
-            <Box width={4 + (months[0]?.[0] ?? weeks) * 2} />
-            {months.map(([week, name], n) => (
-              <Box key={`month-${week}`} width={((months[n + 1]?.[0] ?? weeks) - week) * 2} height={1}>
-                <Text dimColor wrap="truncate-end">
-                  {name}
-                </Text>
-              </Box>
-            ))}
-          </Box>
-        )}
-        {WEEKDAY_NAMES.map((name, row) => (
-          <Box key={`heat-row-${row}`} flexDirection="row" height={1}>
-            {!isTerminal && (
-              <Box width={4} height={1}>
-                <Text dimColor>{name}</Text>
-              </Box>
-            )}
-            {shownKeys
-              .filter((_, n) => n % 7 === row)
-              .map(key =>
-                isTerminal ? (
+    const columnsShown = Math.ceil(shownKeys.length / 7)
+    const fillOf = (key: string) => (key === daySelected ? SELECTED : null)
+    const svg = (width: number, height: number, body: string) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="system-ui, sans-serif">${body}</svg>`
+    const squareSvg = (key: string) => {
+      const step = level(valueOf(key))
+      const fill = fillOf(key) ?? (step === 0 ? EMPTY_CELL : ACCENT)
+      const opacity = fillOf(key) || step === 0 ? '' : ` fill-opacity="${OPACITY[step]}"`
+      return svg(PITCH, PITCH, `<rect x="0" y="0" width="${CELL}" height="${CELL}" rx="2" fill="${fill}"${opacity}/>`)
+    }
+    const labelSvg = (name: string) =>
+      svg(LABEL_WIDTH, PITCH, name ? `<text x="0" y="10" font-size="10" fill="${MUTED}">${name}</text>` : '')
+    const monthSvg = svg(
+      LABEL_WIDTH + columnsShown * PITCH,
+      16,
+      shownKeys
+        .filter(key => key.endsWith('-01'))
+        .map(key => {
+          const name = new Date(toTime(key)).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })
+          return `<text x="${LABEL_WIDTH + weekOf(key) * PITCH}" y="10" font-size="10" fill="${MUTED}">${name}</text>`
+        })
+        .join(''),
+    )
+    const legendSvg = svg(
+      5 * PITCH,
+      PITCH,
+      [0, 1, 2, 3, 4]
+        .map(step =>
+          `<rect x="${step * PITCH}" y="0" width="${CELL}" height="${CELL}" rx="2" fill="${step === 0 ? EMPTY_CELL : ACCENT}"` +
+          (step === 0 ? '' : ` fill-opacity="${OPACITY[step]}"`) + '/>',
+        )
+        .join(''),
+    )
+    const press = (key: string) => update($, selectedDay, held => (held === key ? null : key))
+    const range = `${shownKeys[0]} – ${shownKeys[shownKeys.length - 1]}`
+
+    const heatmapGrid = isCards && Svg ? (
+      <Box flexDirection="column" gap={1}>
+        <Box flexDirection="column">
+          <Svg source={monthSvg} alt="Months" />
+          <Box flexDirection="row">
+            <Box flexDirection="column">
+              {WEEKDAY_NAMES.map((name, row) => (
+                <Svg key={`weekday-${row}`} source={labelSvg(name)} alt={name || 'Weekday'} />
+              ))}
+            </Box>
+            {Array.from({ length: columnsShown }, (_, week) => (
+              <Box key={`week-${week}`} flexDirection="column">
+                {shownKeys.slice(week * 7, week * 7 + 7).map(key => (
                   <Button
                     key={`day-${key}`}
                     plain
-                    label={key === daySelected ? DAY_SELECTED : DAY_SQUARES[level(valueOf(key))]}
-                    onPress={() => update($, selectedDay, held => (held === key ? null : key))}
-                  />
-                ) : (
-                  <Box key={`cell-${key}`} width={2} height={1}>
-                    <Button
-                      key={`day-${key}`}
-                      plain
-                      label={`${key}: ${usd(dayCost(usage.days[key]))}`}
-                      onPress={() => update($, selectedDay, held => (held === key ? null : key))}
-                    >
-                      <Text color={key === daySelected ? SELECTED : DAY_SHADES[level(valueOf(key))]}>■</Text>
-                    </Button>
-                  </Box>
-                ),
-              )}
+                    label={`${key}: ${usd(dayCost(usage.days[key]))}, ${fmt(dayTokens(usage.days[key]))} tokens`}
+                    onPress={() => press(key)}
+                  >
+                    <Svg source={squareSvg(key)} alt={key} />
+                  </Button>
+                ))}
+              </Box>
+            ))}
+          </Box>
+        </Box>
+        <Box flexDirection="row" gap={1} alignItems="center">
+          <Text dimColor>{range} · less</Text>
+          <Svg source={legendSvg} alt="From less to more" />
+          <Text dimColor>more · click a day to see what it went on</Text>
+        </Box>
+      </Box>
+    ) : (
+      <Box flexDirection="column">
+        {WEEKDAY_NAMES.map((_, row) => (
+          <Box key={`heat-row-${row}`} flexDirection="row">
+            {shownKeys
+              .filter((_, n) => n % 7 === row)
+              .map(key => (
+                <Button
+                  key={`day-${key}`}
+                  plain
+                  label={key === daySelected ? DAY_SELECTED : DAY_SQUARES[level(valueOf(key))]}
+                  onPress={() => press(key)}
+                />
+              ))}
           </Box>
         ))}
         <Text dimColor>
-          {`${shownKeys[0]} – ${shownKeys[shownKeys.length - 1]} · less `}
-          {isTerminal
-            ? DAY_SQUARES.join(' ')
-            : DAY_SHADES.map((shade, n) => (
-                <Text key={`shade-${n}`} color={shade}>
-                  ■{' '}
-                </Text>
-              ))}
-          more · click a day to see what it went on
+          {`${range} · ${DAY_SQUARES.join(' ')} less → more · rows Sun → Sat · click a day to see what it went on`}
         </Text>
       </Box>
     )
