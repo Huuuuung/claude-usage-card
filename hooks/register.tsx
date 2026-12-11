@@ -21,6 +21,9 @@ const tab = atom({ plugin: 'usage-card', key: 'tab' } as const, 'overview' as Us
 const range = atom({ plugin: 'usage-card', key: 'range' } as const, '30d' as UsageRange)
 const metric = atom({ plugin: 'usage-card', key: 'metric' } as const, 'cost' as UsageMetric)
 const groupBy = atom({ plugin: 'usage-card', key: 'groupBy' } as const, 'model' as UsageGroup)
+// The bar a click opened: a day of the trends chart, and "YYYY-MM-DD:H", an hour of a day's chart.
+const openBar = atom({ plugin: 'usage-card', key: 'openBar' } as const, null as string | null)
+const openHour = atom({ plugin: 'usage-card', key: 'openHour' } as const, null as string | null)
 const selectedDay = atom({ plugin: 'usage-card', key: 'selectedDay' } as const, null as string | null)
 // Heatmap squares by level, from no use to the most; the open day in blue. Emoji, as a Button's label is text.
 const DAY_SQUARES = ['⬜', '🟨', '🟧', '🟥', '🟫']
@@ -353,6 +356,133 @@ function hoursSvg(day: DayStat, layers: HourLayer[]): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="system-ui, sans-serif">${parts.join('')}</svg>`
 }
 
+/** One bar of a clickable chart: its key, its stacks bottom up, and the tick under it, if any. */
+type BarColumn = { key: string; layers: { label: string; color: string; value: number }[]; tick?: string }
+
+/**
+ * A stacked bar chart whose bars are pressed, not hovered: the value axis is a picture, each bar a picture of its
+ * own as the card of a plain Button (the desktop's), the ticks a picture under them. Nothing shows on a hover; a
+ * press opens the bar, which the caller shows apart. All pictures are cut to whole pixels so the bars keep in line.
+ */
+function clickableBars(
+  elements: Elements,
+  id: string,
+  columns: BarColumn[],
+  axis: (v: number) => string,
+  size: { width: number; height: number },
+  open: string | null,
+  press: (key: string) => unknown,
+) {
+  const { Box, Button } = elements
+  const Svg = 'Svg' in elements ? elements.Svg : undefined
+  if (!Svg) return null
+  const left = 44
+  const top = 8
+  const tickRow = 16
+  const plot = size.height - top
+  const slot = Math.max(3, Math.floor((size.width - left) / Math.max(1, columns.length)))
+  const bar = Math.max(2, Math.round(slot * 0.7))
+  const totals = columns.map(c => c.layers.reduce((sum, layer) => sum + layer.value, 0))
+  const max = niceCeil(Math.max(...totals, 0.01))
+  const svg = (width: number, height: number, body: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="system-ui, sans-serif">${body}</svg>`
+  const grid = (width: number) =>
+    [0, 0.5, 1]
+      .map(step => {
+        const y = top + plot - step * plot - 0.5
+        return `<line x1="0" y1="${y}" x2="${width}" y2="${y}" stroke="${MUTED}" stroke-opacity="${step === 0 ? 0.4 : 0.15}"/>`
+      })
+      .join('')
+  const axisSvg = svg(
+    left,
+    size.height,
+    [0, 0.5, 1]
+      .map(step => `<text x="${left - 6}" y="${top + plot - step * plot + 3}" font-size="10" fill="${MUTED}" text-anchor="end">${axis(max * step)}</text>`)
+      .join(''),
+  )
+  const columnSvg = (column: BarColumn, n: number) => {
+    const parts = [column.key === open ? `<rect x="0" y="0" width="${slot}" height="${size.height}" fill="${SELECTED}" fill-opacity="0.14"/>` : '', grid(slot)]
+    let y = top + plot
+    for (const layer of column.layers) {
+      if (layer.value <= 0) continue
+      const h = (layer.value / max) * plot
+      y -= h
+      parts.push(`<rect x="${(slot - bar) / 2}" y="${y.toFixed(1)}" width="${bar}" height="${h.toFixed(1)}" fill="${layer.color}"/>`)
+    }
+      return svg(slot, size.height, parts.join(''))
+  }
+  const ticksSvg = svg(
+    left + slot * columns.length,
+    tickRow,
+    columns
+      .map((column, n) => {
+        if (!column.tick) return ''
+        // A tick past the middle ends at its bar's right edge, so the last stays inside.
+        const isLate = n > columns.length / 2
+        const x = left + (isLate ? (n + 1) * slot : n * slot)
+        return `<text x="${x}" y="11" font-size="10" fill="${MUTED}"${isLate ? ' text-anchor="end"' : ''}>${escapeXml(column.tick)}</text>`
+      })
+      .join(''),
+  )
+  return (
+    <Box key={`${id}-chart`} flexDirection="column">
+      <Box flexDirection="row">
+        <Svg source={axisSvg} alt="Scale" />
+        {columns.map((column, n) => (
+          <Button key={`${id}-${column.key}`} plain label={`${column.key}: ${axis(totals[n])}`} onPress={() => press(column.key)}>
+            <Svg source={columnSvg(column, n)} alt={column.key} />
+          </Button>
+        ))}
+      </Box>
+      <Svg source={ticksSvg} alt="Ticks" />
+    </Box>
+  )
+}
+
+/** What an opened bar holds, in columns: a title, its total, then each part with its value and share. */
+function barDetail(
+  elements: Elements,
+  id: string,
+  title: string,
+  total: number,
+  parts: { label: string; color: string; value: number }[],
+  show: (v: number) => string,
+  close: () => unknown,
+) {
+  const { Box, Text, Button } = elements
+  const shown = parts.filter(part => part.value > 0).sort((a, b) => b.value - a.value)
+  return (
+    <Box key={`${id}-detail`} flexDirection="column" paddingX={1} borderStyle="round" borderColor={SELECTED}>
+      <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
+        <Text>
+          <Text bold>{title}</Text>
+          <Text dimColor>{` · ${show(total)}`}</Text>
+        </Text>
+        <Button key={`${id}-close`} label="✕" onPress={close} />
+      </Box>
+      <Box flexDirection="row" flexWrap="wrap" columnGap={3}>
+        {shown.length === 0 ? (
+          <Text dimColor>Nothing used.</Text>
+        ) : (
+          shown.map((part, n) => (
+            <Box key={`${id}-part-${n}`} flexDirection="row" gap={1} width={34}>
+              <Box flexGrow={1} flexShrink={1}>
+                <Text wrap="truncate-end">
+                  <Text color={part.color}>■</Text> {clip(part.label, 22)}
+                </Text>
+              </Box>
+              <Text>{show(part.value)}</Text>
+              <Box width={4} justifyContent="flex-end">
+                <Text dimColor>{total > 0 ? `${Math.round((part.value / total) * 100)}%` : ''}</Text>
+              </Box>
+            </Box>
+          ))
+        )}
+      </Box>
+    </Box>
+  )
+}
+
 /** What one day went on: its totals, its hours, its models and its conversations, with a way to the days beside it. */
 function drawDay(
   elements: Elements,
@@ -361,6 +491,9 @@ function drawDay(
   open: (key: string | null) => unknown,
   group: UsageGroup,
   setGroup: (group: UsageGroup) => unknown,
+  isCards: boolean,
+  hour: string | null,
+  setHour: (hour: string | null) => unknown,
 ) {
   const { Box, Text, Button } = elements
   const Svg = 'Svg' in elements ? elements.Svg : undefined
@@ -451,7 +584,37 @@ function drawDay(
               />
             ))}
           </Box>
-          {Svg ? (
+          {isCards ? (
+            <Box flexDirection="column">
+              {clickableBars(
+                elements,
+                'hour',
+                Array.from({ length: 24 }, (_, h) => ({
+                  key: `${key}:${h}`,
+                  layers: shownLayers.map(layer => ({ label: layer.label, color: layer.color, value: layer.hours[h] ?? 0 })),
+                  tick: h % 6 === 0 ? hourLabel(h) : undefined,
+                })),
+                usd,
+                { width: 460, height: 76 },
+                hour,
+                pressed => setHour(pressed === hour ? null : pressed),
+              )}
+              {hour?.startsWith(`${key}:`) &&
+                (() => {
+                  const h = Number(hour.slice(key.length + 1))
+                  const span = `${String(h).padStart(2, '0')}:00–${String(h + 1).padStart(2, '0')}:00 · ${day.h[h]} messages`
+                  return barDetail(
+                    elements,
+                    'hour',
+                    span,
+                    day.hc?.[h] ?? 0,
+                    shownLayers.map(layer => ({ label: layer.label, color: layer.color, value: layer.hours[h] ?? 0 })),
+                    usd,
+                    () => setHour(null),
+                  )
+                })()}
+            </Box>
+          ) : Svg ? (
             <Svg source={hoursSvg(day, shownLayers)} alt={`What ${key} went on, by hour`} isInteractive />
           ) : (
             <Text color="claude">{(day.hc ?? day.h).map(v => (v > 0 ? '▇' : ' ')).join('')}</Text>
@@ -667,6 +830,9 @@ async function drawCard($: EngineInterface, e: RenderInput) {
           key => update($, selectedDay, () => key ?? ''),
           dayGroup,
           value => update($, groupBy, () => value),
+          isCards,
+          await read($, openHour),
+          value => update($, openHour, () => value),
         )
       : null
     return (
@@ -692,6 +858,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
   // The trends tab: one chart, stacked by model or by conversation, of cost or tokens; the table under it follows.
   const shownMetric = await read($, metric)
   const shownGroup = await read($, groupBy)
+  const barOpen = await read($, openBar)
   const total = shownMetric === 'cost' ? summary.cost : summary.tokens
   const perActiveDay = summary.activeDays > 0 ? total / summary.activeDays : 0
   const share = (v: number) => (total > 0 ? `${((v / total) * 100).toFixed(1)}%` : '—')
@@ -818,7 +985,34 @@ async function drawCard($: EngineInterface, e: RenderInput) {
           )}
         </Box>
       </Box>
-      {Svg ? (
+      {e.surface === 'desktop' && Svg ? (
+        <Box flexDirection="column">
+          {clickableBars(
+            elements,
+            'bar',
+            summary.keys.map((key, n) => ({
+              key,
+              layers: series.map(s => ({ label: s.label, color: s.color, value: s.values[n] })),
+              tick: n === 0 || n === summary.keys.length - 1 ? key : undefined,
+            })),
+            v => (shownMetric === 'cost' ? usd(v) : fmt(v)),
+            { width: 560, height: 170 },
+            barOpen,
+            pressed => update($, openBar, held => (held === pressed ? null : pressed)),
+          )}
+          {barOpen &&
+            summary.keys.includes(barOpen) &&
+            barDetail(
+              elements,
+              'bar',
+              new Date(toTime(barOpen)).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }),
+              series.reduce((sum, s) => sum + s.values[summary.keys.indexOf(barOpen)], 0),
+              series.map(s => ({ label: s.label, color: s.color, value: s.values[summary.keys.indexOf(barOpen)] })),
+              v => metricText(v, shownMetric),
+              () => update($, openBar, () => null),
+            )}
+        </Box>
+      ) : Svg ? (
         <Svg
           source={barsSvg(summary.keys, series, shownMetric)}
           alt={`${shownMetric === 'cost' ? 'Cost' : 'Tokens'} per day, stacked by ${shownGroup}`}

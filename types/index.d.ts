@@ -55,6 +55,10 @@ declare module 'claude-code' {
       groupBy: UsageGroup
       /** The day the heatmap opened, "YYYY-MM-DD"; null until one is chosen (today shows), "" once closed. */
       selectedDay: string | null
+      /** The trends chart's opened day, "YYYY-MM-DD", or null. */
+      openBar: string | null
+      /** A day chart's opened hour, "YYYY-MM-DD:H", or null. */
+      openHour: string | null
       /** True while the conversation has no messages: its first prompt opens the pane. */
       isFresh: boolean
     }

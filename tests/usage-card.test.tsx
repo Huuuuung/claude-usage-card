@@ -69,6 +69,13 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
       expect((await ui.find({ type: 'Text', text: / · \$10\.50 · / }))?.text).toContain('10 messages')
       expect((await ui.find({ type: 'Text', text: /Game trailer planning/ }))?.text).toContain('Game trailer planning')
       expect((await ui.find({ type: 'Text', text: /^76%$/ }))?.text).toBe('76%')
+      if (surface === 'desktop') {
+        // A press on an hour's bar opens it under the chart, in columns; another press closes it.
+        await ui.press({ key: 'hour-2026-10-20:21' })
+        expect((await ui.find({ type: 'Text', text: /^21:00–22:00/ }))?.text).toContain('messages')
+        await ui.press({ key: 'hour-2026-10-20:21' })
+        expect(await ui.find({ type: 'Text', text: /^21:00–22:00/ })).toBeUndefined()
+      }
       await ui.press({ key: 'day-group-conversation' })
       await ui.press({ key: 'day-group-model' })
       await ui.press({ key: 'day-prev' })
@@ -84,6 +91,13 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
     expect((await ui.find({ type: 'Text', text: /an active day/ }))?.text).toContain('3 of 7 days')
     expect((await ui.find({ type: 'Text', text: /Sonnet 5\.5/ }))?.text).toContain('Sonnet 5.5')
     expect((await ui.find({ type: 'Text', text: /^\$10\.50$/ }))?.text).toBe('$10.50')
+    if (surface === 'desktop') {
+      // A press on a day's bar opens it under the chart.
+      await ui.press({ key: 'bar-2026-10-20' })
+      expect((await ui.find({ type: 'Text', text: /^Tue, Oct 20$/ }))?.text).toBe('Tue, Oct 20')
+      await ui.press({ key: 'bar-close' })
+      expect(await ui.find({ type: 'Text', text: /^Tue, Oct 20$/ })).toBeUndefined()
+    }
     // Opus' $10.50 of the range's $11.00.
     expect((await ui.find({ type: 'Text', text: /^95\.5%$/ }))?.text).toBe('95.5%')
 
