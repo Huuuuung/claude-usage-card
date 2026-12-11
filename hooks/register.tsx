@@ -523,7 +523,9 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const level = levels(shownKeys.map(valueOf))
     const daySelected = await read($, selectedDay)
     // Each shown day with its fill and the line hovering it shows; the region posts back the day clicked.
-    const heatmapGrid = (
+    // The region lays every name and square in a Box of its own width, so they keep to the pointer's cells.
+    const heatmapGrid = Client && (
+      <Box flexDirection="column">
       <Client
         key="heatmap"
         module="./heatmap.tsx"
@@ -538,6 +540,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
           selectedColor: SELECTED,
         }}
       />
+      </Box>
     )
 
     const dayDetail = daySelected

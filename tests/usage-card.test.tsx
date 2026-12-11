@@ -62,6 +62,7 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
     {
       // A click on the heatmap's last cell (today) opens it; a post opens another day, which steps back and closes.
       await ui.pointer({ type: 'down', x: 999, y: 0, button: 'left' })
+      await ui.pointer({ type: 'up', x: 999, y: 0, button: 'left' })
       expect(await ui.find({ type: 'Text', text: /Nothing used this day/ })).toBeUndefined()
       await ui.post({ open: '2026-10-20' }, { in: 'heatmap' })
       expect((await ui.find({ type: 'Text', text: /Tuesday, Oct 20, 2026/ }))?.text).toContain('Oct 20')
