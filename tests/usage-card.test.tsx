@@ -61,6 +61,8 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
 
     {
       // A day of the heatmap opens under it, its hours stacked either way, steps to the day before, and closes.
+      // Today is open to start with (on the first surface: a close holds for the session).
+      if (surface === 'terminal') expect(await ui.find({ key: 'day-close' })).toBeDefined()
       await ui.press({ key: 'day-2026-10-20' })
       expect((await ui.find({ type: 'Text', text: /Tuesday, Oct 20, 2026/ }))?.text).toContain('Oct 20')
       expect((await ui.find({ type: 'Text', text: / · \$10\.50 · / }))?.text).toContain('10 messages')
@@ -72,6 +74,7 @@ test('the card reads the aggregate and draws both tabs on every surface', async 
       expect((await ui.find({ type: 'Text', text: /Nothing used this day/ }))?.text).toContain('Nothing')
       await ui.press({ key: 'day-close' })
       expect(await ui.find({ type: 'Text', text: /Nothing used this day/ })).toBeUndefined()
+      expect(await ui.find({ key: 'day-close' })).toBeUndefined()
     }
 
     await ui.press({ key: 'tab-daily' })

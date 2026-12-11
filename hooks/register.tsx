@@ -545,15 +545,19 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const byCost = summary.cost > 0
     const valueOf = (key: string) => (byCost ? dayCost(usage.days[key]) : dayTokens(usage.days[key]))
     const paneColumns = (e.props as { bodyColumns?: number } | undefined)?.bodyColumns ?? 80
-    // A 15px square takes about two of the pane's columns (an emoji Button about five); no weeks before the first day used.
+    // A 15px square takes about two of the pane's columns (an emoji Button about five).
     const firstUsed = Object.keys(usage.days).sort()[0] ?? usage.today
-    const weeksUsed = Math.floor((toTime(usage.today) - toTime(firstUsed)) / DAY_MS / 7) + 2
-    const weeks = Math.max(4, Math.min(53, weeksUsed, Math.floor((paneColumns - 6) / (e.surface === 'desktop' ? 2 : 5))))
+    // Weeks from the one holding the first day used (from its Sunday) through this one.
+    const sundayOf = (key: string) => toTime(key) - weekday(key) * DAY_MS
+    const weeksUsed = Math.round((sundayOf(usage.today) - sundayOf(firstUsed)) / DAY_MS / 7) + 1
+    const weeks = Math.max(1, Math.min(53, weeksUsed, Math.floor((paneColumns - 6) / (e.surface === 'desktop' ? 2 : 5))))
     // Back from today to the Sunday that many weeks ago, whatever the range, so every row is one weekday.
     const shownCount = weeks * 7 - (6 - weekday(usage.today))
     const shownKeys = Array.from({ length: shownCount }, (_, n) => toKey(toTime(usage.today) - (shownCount - 1 - n) * DAY_MS))
     const level = levels(shownKeys.map(valueOf))
-    const daySelected = await read($, selectedDay)
+    // The open day: today until one is chosen; '' once the day is closed.
+    const heldDay = await read($, selectedDay)
+    const daySelected = heldDay === '' ? null : heldDay ?? usage.today
     const dayGroup = await read($, groupBy)
     // A row a weekday, Sunday on top, no names beside them (a name pushes its row along, as widths here are not kept), each day a plain Button whose label is a colored square: a Button's label is
     // text alone, so the color is the glyph's. The weeks start on a Sunday, so only the last week ends short.
@@ -595,7 +599,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
         )
         .join(''),
     )
-    const press = (key: string) => update($, selectedDay, held => (held === key ? null : key))
+    const press = (key: string) => update($, selectedDay, () => (key === daySelected ? '' : key))
     const range = `${shownKeys[0]} – ${shownKeys[shownKeys.length - 1]}`
 
     const heatmapGrid = isCards && Svg ? (
@@ -657,7 +661,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
           elements,
           usage,
           daySelected,
-          key => update($, selectedDay, () => key),
+          key => update($, selectedDay, () => key ?? ''),
           dayGroup,
           value => update($, groupBy, () => value),
         )

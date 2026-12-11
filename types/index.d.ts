@@ -53,7 +53,7 @@ declare module 'claude-code' {
       range: UsageRange
       metric: UsageMetric
       groupBy: UsageGroup
-      /** The day the heatmap opened, "YYYY-MM-DD", or null while none is. */
+      /** The day the heatmap opened, "YYYY-MM-DD"; null until one is chosen (today shows), "" once closed. */
       selectedDay: string | null
       /** True while the conversation has no messages: its first prompt opens the pane. */
       isFresh: boolean
