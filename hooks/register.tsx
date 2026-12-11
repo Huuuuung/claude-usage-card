@@ -10,17 +10,17 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const ACCENT = '#D97757'
 const EMPTY_CELL = 'rgba(128,128,128,0.18)'
 const MUTED = '#8a8a8a'
-// Series colors: a categorical palette validated for color-blind and normal vision (adjacent pairs well apart),
-// in a fixed order. Each model family keeps one of them; Opus the orange nearest the accent.
+// Series colors: saturated, far-apart hues, chosen for full color vision (every pair measured well apart);
+// a fixed order. Each model family keeps one: Opus orange, Fable blue, Haiku green, Sonnet yellow, Mythos magenta.
 const MODEL_COLORS: Record<string, string> = {
-  Opus: '#f47230',
-  Sonnet: '#257de0',
-  Haiku: '#00b894',
-  Fable: '#6a4ce2',
-  Mythos: '#ee7fac',
+  Opus: '#FF5A00',
+  Fable: '#0047FF',
+  Haiku: '#00C853',
+  Sonnet: '#FFC400',
+  Mythos: '#E6007E',
 }
 // The costliest conversations get a color each, in this order; the rest share OTHER.
-const CONVERSATION_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+const CONVERSATION_COLORS = ['#0047FF', '#FF5A00', '#00C853', '#E6007E', '#FFC400', '#00B8D9', '#7A00E6', '#8B4513']
 const OTHER = '#a3a3a3'
 
 const data = atom({ plugin: 'usage-card', key: 'data' } as const, null as UsageData | null)
@@ -205,7 +205,7 @@ function modelName(model: string): string {
   return `${match[1][0].toUpperCase()}${match[1].slice(1)} ${match[2]}.${match[3]}`
 }
 
-const modelColor = (model: string) => MODEL_COLORS[modelName(model).split(' ')[0]] ?? '#f2a600'
+const modelColor = (model: string) => MODEL_COLORS[modelName(model).split(' ')[0]] ?? '#7A00E6'
 
 function fmt(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`
