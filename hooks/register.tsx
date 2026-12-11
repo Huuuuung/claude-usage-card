@@ -27,6 +27,9 @@ const selectedDay = atom({ plugin: 'usage-card', key: 'selectedDay' } as const, 
 // Heatmap squares by level, from no use to the most; the open day in blue. Emoji, as a Button's label is text.
 const DAY_SQUARES = ['⬜', '🟨', '🟧', '🟥', '🟫']
 const DAY_SELECTED = '🟦'
+// The same levels as shades from white to the accent, as the heatmap first drew them.
+const DAY_SHADES = ['#EBE7E1', '#F4D2C5', '#ECB29C', '#E3906F', ACCENT]
+const WEEKDAY_NAMES = ['', 'Mon', '', 'Wed', '', 'Fri', '']
 const SELECTED = '#3B82F6'
 const isFresh = atom({ plugin: 'usage-card', key: 'isFresh' } as const, false)
 
@@ -559,10 +562,10 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const byCost = summary.cost > 0
     const valueOf = (key: string) => (byCost ? dayCost(usage.days[key]) : dayTokens(usage.days[key]))
     const paneColumns = (e.props as { bodyColumns?: number } | undefined)?.bodyColumns ?? 80
-    // A square Button takes about five of the pane's columns; and no weeks before the first day used.
+    // A square takes two of the pane's columns (an emoji Button on the terminal about five); no weeks before the first day used.
     const firstUsed = Object.keys(usage.days).sort()[0] ?? usage.today
     const weeksUsed = Math.floor((toTime(usage.today) - toTime(firstUsed)) / DAY_MS / 7) + 2
-    const weeks = Math.max(4, Math.min(53, weeksUsed, Math.floor(paneColumns / 5)))
+    const weeks = Math.max(4, Math.min(53, weeksUsed, Math.floor((paneColumns - 6) / (e.surface === 'terminal' ? 5 : 2))))
     // Back from today to the Sunday that many weeks ago, whatever the range, so every row is one weekday.
     const shownCount = weeks * 7 - (6 - weekday(usage.today))
     const shownKeys = Array.from({ length: shownCount }, (_, n) => toKey(toTime(usage.today) - (shownCount - 1 - n) * DAY_MS))
@@ -571,25 +574,70 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     const dayGroup = await read($, groupBy)
     // A row a weekday, Sunday on top, no names beside them (a name pushes its row along, as widths here are not kept), each day a plain Button whose label is a colored square: a Button's label is
     // text alone, so the color is the glyph's. The weeks start on a Sunday, so only the last week ends short.
+    // A row a weekday, Sunday on top, each day a plain Button holding a square in its shade, from white to the
+    // accent; the open day in blue. On the monospaced cell, so names, squares and month labels keep one grid.
+    // The terminal's engine takes neither, so there a day's label is a colored emoji square.
+    const isTerminal = e.surface === 'terminal'
+    const weekOf = (key: string) => Math.floor(shownKeys.indexOf(key) / 7)
+    const months = shownKeys
+      .filter(key => key.endsWith('-01'))
+      .map(key => [weekOf(key), new Date(toTime(key)).toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })] as const)
     const heatmapGrid = (
-      <Box flexDirection="column">
-        {[0, 1, 2, 3, 4, 5, 6].map(row => (
-          <Box key={`heat-row-${row}`} flexDirection="row">
+      <Box flexDirection="column" {...(isTerminal ? {} : { mono: true })}>
+        {!isTerminal && (
+          <Box flexDirection="row" height={1}>
+            <Box width={4 + (months[0]?.[0] ?? weeks) * 2} />
+            {months.map(([week, name], n) => (
+              <Box key={`month-${week}`} width={((months[n + 1]?.[0] ?? weeks) - week) * 2} height={1}>
+                <Text dimColor wrap="truncate-end">
+                  {name}
+                </Text>
+              </Box>
+            ))}
+          </Box>
+        )}
+        {WEEKDAY_NAMES.map((name, row) => (
+          <Box key={`heat-row-${row}`} flexDirection="row" height={1}>
+            {!isTerminal && (
+              <Box width={4} height={1}>
+                <Text dimColor>{name}</Text>
+              </Box>
+            )}
             {shownKeys
               .filter((_, n) => n % 7 === row)
-              .map(key => (
-                <Button
-                  key={`day-${key}`}
-                  plain
-                  label={key === daySelected ? DAY_SELECTED : DAY_SQUARES[level(valueOf(key))]}
-                  onPress={() => update($, selectedDay, held => (held === key ? null : key))}
-                />
-              ))}
+              .map(key =>
+                isTerminal ? (
+                  <Button
+                    key={`day-${key}`}
+                    plain
+                    label={key === daySelected ? DAY_SELECTED : DAY_SQUARES[level(valueOf(key))]}
+                    onPress={() => update($, selectedDay, held => (held === key ? null : key))}
+                  />
+                ) : (
+                  <Box key={`cell-${key}`} width={2} height={1}>
+                    <Button
+                      key={`day-${key}`}
+                      plain
+                      label={`${key}: ${usd(dayCost(usage.days[key]))}`}
+                      onPress={() => update($, selectedDay, held => (held === key ? null : key))}
+                    >
+                      <Text color={key === daySelected ? SELECTED : DAY_SHADES[level(valueOf(key))]}>■</Text>
+                    </Button>
+                  </Box>
+                ),
+              )}
           </Box>
         ))}
         <Text dimColor>
-          {`${shownKeys[0]} – ${shownKeys[shownKeys.length - 1]} · `}
-          {DAY_SQUARES.join(' ')} less → more · rows Sun → Sat · click a day to see what it went on
+          {`${shownKeys[0]} – ${shownKeys[shownKeys.length - 1]} · less `}
+          {isTerminal
+            ? DAY_SQUARES.join(' ')
+            : DAY_SHADES.map((shade, n) => (
+                <Text key={`shade-${n}`} color={shade}>
+                  ■{' '}
+                </Text>
+              ))}
+          more · click a day to see what it went on
         </Text>
       </Box>
     )
