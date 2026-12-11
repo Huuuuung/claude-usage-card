@@ -7,7 +7,7 @@
       "name": "usage-card",
       "source": "./",
       "description": "Brings back the Code tab's usage stats card as a pane: sessions, messages, tokens, streaks, a daily heatmap and tokens, API cost per model and per conversation, from this computer's Claude Code history",
-      "version": "0.9.4",
+      "version": "0.10.0",
       "license": "MIT"
     }
   ]

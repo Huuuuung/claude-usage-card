@@ -264,13 +264,6 @@ function conversationSeries(usage: UsageData, keys: string[], ranked: Conversati
   return series
 }
 
-/** A round number at or above n, for the chart's top line: 1, 2 or 5 times a power of ten. */
-function niceCeil(n: number): number {
-  if (n <= 0) return 1
-  const power = 10 ** Math.floor(Math.log10(n))
-  return ([1, 2, 5, 10].find(step => step * power >= n) ?? 10) * power
-}
-
 const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 function barsSvg(keys: string[], series: Series[], chosen: UsageMetric): string {
@@ -283,7 +276,8 @@ function barsSvg(keys: string[], series: Series[], chosen: UsageMetric): string 
   const slot = (width - left) / keys.length
   const bar = Math.max(1, slot * 0.7)
   const totals = keys.map((_, n) => series.reduce((sum, s) => sum + s.values[n], 0))
-  const max = niceCeil(Math.max(...totals, chosen === 'cost' ? 0.01 : 1))
+  // The tallest bar is the top of the scale.
+  const max = Math.max(...totals, chosen === 'cost' ? 0.01 : 1)
   const axis = (v: number) => (chosen === 'cost' ? usd(v) : fmt(v))
   const parts: string[] = []
   for (const step of [0, 0.5, 1]) {
@@ -334,7 +328,8 @@ function hoursSvg(day: DayStat, layers: HourLayer[]): string {
   const plot = height - top - bottom
   const slot = (width - left) / 24
   const totals = Array.from({ length: 24 }, (_, hour) => layers.reduce((sum, layer) => sum + (layer.hours[hour] ?? 0), 0))
-  const max = niceCeil(Math.max(...totals, 0.01))
+  // The tallest bar is the top of the scale.
+  const max = Math.max(...totals, 0.01)
   const parts: string[] = []
   for (const step of [0, 0.5, 1]) {
     const y = top + plot - step * plot
@@ -392,7 +387,8 @@ function clickableBars(
   const slot = Math.max(3, Math.floor((size.width - left) / Math.max(1, columns.length)))
   const bar = Math.max(2, Math.round(slot * 0.7))
   const totals = columns.map(c => c.layers.reduce((sum, layer) => sum + layer.value, 0))
-  const max = niceCeil(Math.max(...totals, 0.01))
+  // The tallest bar is the top of the scale.
+  const max = Math.max(...totals, 0.01)
   const svg = (width: number, height: number, body: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="system-ui, sans-serif">${body}</svg>`
   const grid = (width: number) =>
@@ -659,6 +655,9 @@ function drawDay(
 // About how many pixels a column of the pane is on the desktop, set low, so a chart sized by it fills most of the
 // width and never runs past the edge (which would cut off the latest days).
 const PX_PER_COLUMN = 7.4
+// A row of text on the desktop, in pixels, and the trends chart's height.
+const ROW_PX = 21
+const TRENDS_CHART_HEIGHT = 190
 
 async function drawCard($: EngineInterface, e: RenderInput) {
   const elements = $.ui.resolve(e)
@@ -945,7 +944,13 @@ async function drawCard($: EngineInterface, e: RenderInput) {
     ['Tokens', '11%'],
     ['Days', '9%'],
   ]
-  const shownConversations = ranked.slice(0, TOP_CONVERSATIONS)
+  // As many conversations as the pane's height leaves under the chart, so the tab reads without scrolling: the
+  // rows above the table (tabs, the total and its toggles, the chart and its ticks, the gaps) and, while a bar is
+  // open, its panel, are taken off the pane's rows; the rest fold into one line.
+  const bodyRows = (e.props as { scroll?: { bodyRows?: number } } | undefined)?.scroll?.bodyRows ?? 34
+  const rowsAbove = 11 + Math.ceil((TRENDS_CHART_HEIGHT + 14) / ROW_PX) + (barOpen ? 5 : 0)
+  const fits = Math.max(3, Math.min(TOP_CONVERSATIONS, bodyRows - rowsAbove - 2))
+  const shownConversations = ranked.slice(0, ranked.length > fits ? fits - 1 : fits)
   const rest = ranked.slice(shownConversations.length)
 
   const table =
@@ -1025,7 +1030,7 @@ async function drawCard($: EngineInterface, e: RenderInput) {
               tick: n === 0 || n === summary.keys.length - 1 ? key : undefined,
             })),
             v => (shownMetric === 'cost' ? usd(v) : fmt(v)),
-            { width: Math.max(420, panePx - 24), height: 200 },
+            { width: Math.max(420, panePx - 24), height: TRENDS_CHART_HEIGHT },
             barOpen,
             pressed => update($, openBar, held => (held === pressed ? null : pressed)),
           )}
